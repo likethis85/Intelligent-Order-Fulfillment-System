@@ -39,10 +39,37 @@ test('交期聚合：已收齐的单不压过待收货单', () => {
   assert.equal(e.isPending, true);
 });
 
-test('交期来源：优先读数据集「产品交期数据」，卡片只做兜底', () => {
-  assert.ok(src.includes("const DS_ID = 'j5eecba4b53384a4186c53ba'"), '数据源必须是产品交期数据集');
-  assert.ok(src.includes("'--filter', `状态 IN ${PENDING_STATUSES.join(',')}`"), '只拉未完结的采购单');
+test('交期来源：优先聚水潭 /open/purchase/query 直连', () => {
+  assert.ok(src.includes("requestJushuitan('/open/purchase/query'"), '主数据源是聚水潭采购单查询');
+  assert.ok(src.includes('statuss: PENDING_STATUSES'), '只拉未完结状态的采购单');
+  assert.ok(src.includes('modified_begin: begin'), '按 modified 7 天窗口翻页');
+  assert.ok(src.includes('page_index: page'), '窗口内要翻页，别只取第一页');
+  assert.ok(src.includes("if (!data?.has_next) break;"), '按 has_next 停止翻页');
+});
+
+test('交期 JST 翻窗：限流退避 + 失败窗口串行补拉', () => {
+  assert.ok(src.includes('async function waitJstSlot()'), '要有全局限速，别把窗口并发打满');
+  assert.ok(src.includes('code=199|调用太频繁'), '被聚水潭限流（199）要能识别');
+  assert.ok(src.includes('1200 * attempt'), '限流要退避重试');
+  assert.ok(src.includes('failedWindows'), '第一轮失败的窗口要记录下来');
+  assert.ok(src.includes('串行补拉一次'), '失败窗口要补拉，缺窗口会漏交期');
+});
+
+test('交期补齐：JST 没覆盖的款号用 BI 数据集补，已有款仍以 JST 为准', () => {
+  assert.ok(src.includes("if (!built.byCode.has(code)) { built.byCode.set(code, info); added += 1; }"), '只补缺的款号，不覆盖 JST 的交期');
+  assert.ok(src.includes('用 BI 数据集补齐'), '补齐要有日志');
+});
+
+test('交期兜底：JST 失败回退 BI 数据集，再回退卡片', () => {
+  assert.ok(src.includes('[eta] JST 直连失败，回退 BI'), 'JST 失败要回退 BI');
   const dsIdx = src.indexOf('await runGuancliDsPreview()');
   const cardIdx = src.indexOf('return runGuancliCardPreview();');
   assert.ok(dsIdx > 0 && cardIdx > dsIdx, '数据集失败后才回退卡片');
+});
+
+test('交期缓存：磁盘过期先返回旧值、后台刷新（不能卡住库存接口）', () => {
+  assert.ok(src.includes('refreshEtaMap().catch('), '过期缓存要触发后台刷新');
+  assert.ok(src.includes('const DISK_MAX_AGE_MS'), '旧值也有上限，太老就不用了');
+  assert.ok(src.includes('return refreshEtaMap();'), '没有磁盘缓存时才同步等刷新');
+  assert.ok(src.includes('if (refreshPromise) return refreshPromise;'), '刷新要单飞，避免并发翻窗');
 });
