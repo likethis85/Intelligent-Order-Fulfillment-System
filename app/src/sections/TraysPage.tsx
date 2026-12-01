@@ -20,7 +20,7 @@ import { TRASH_RETENTION_DAYS, trashDaysLeft } from '@/lib/trayTrash';
 import { newId } from '@/lib/trayIds';
 import { buildColorOptions, cleanColorFg, colorFgOf, colorOverrideValue, colorSegments, COLOR_FG_PRESETS, defaultColorText, hexToArgb, joinColorText, normalizeHexColor, pickEntriesByColors, pruneColorFg, splitColorText } from '@/lib/trayColors';
 import { applyJushuitanPriority, formatStockUpdatedAt, parseStockLine, sellableQty, stockCellPartsList, stockFallbackParts } from '@/lib/stockLines';
-import { suitRestockLines } from '@/lib/restockLines';
+import { suitRestockLines, filterRestockItemsByText } from '@/lib/restockLines';
 import { filterFabricTextByColors } from '@/lib/fabricColors';
 import { fetchTrayLog, type TrayOpLogEntry } from '@/lib/traySync';
 import { API_BASE, API_ORIGIN, authenticatedFetch } from '@/lib/api-client';
@@ -1817,9 +1817,11 @@ async function exportRestockExcel(
   t.sections.forEach((s) =>
     s.looks.forEach((l) =>
       l.pids.forEach((pid) => {
-        const items = (itemsByPid[pid] || []).filter(
-          (it) => Number(it.pieces) > 0 || Number(it.days) > 0,
-        );
+        // 只导出货盘格子里（restockOverrides 文案）真实存在的批次：
+        // plannedRestockItems 里可能残留历史批次，直接导会多出没填写的翻单行
+        const restockOverride = (t.restockOverrides || {})[pid];
+        const restockText = restockOverride !== undefined ? restockOverride : (byId(pid).restock ?? '');
+        const items = filterRestockItemsByText(itemsByPid[pid] || [], restockText);
         if (items.length > 0) {
           // sales.html 同步过来的每批次 1 行（与钉钉 1:1 对齐）
           // 同一 pid 出现在多个坑位时只输出一次——避免批次被坑位放大重复
