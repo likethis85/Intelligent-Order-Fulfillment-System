@@ -522,18 +522,69 @@ export function fetchAnchorAudience(
 }
 
 // ── 天气（Open-Meteo 免费 API；服务端 1h 缓存；?fresh 强制重拉） ──
+// 16 天数值预报是确定性预报；17–40 天来自 ECMWF EC46 集合统计：
+// 只给 P50 温度与 P10/P90 区间、降水概率（成员占比），其他字段为 null。
 export interface WeatherDay {
   date: string;
   week: string;
   tempMax: number;
   tempMin: number;
-  weather: string;
-  precip: number;
-  humidity: number;
-  windScale: string;
-  uvIndex: string;
-  sunrise: string;
-  sunset: string;
+  weather: string | null;
+  precip: number | null;
+  humidity: number | null;
+  windScale: string | null;
+  uvIndex: string | null;
+  sunrise: string | null;
+  sunset: string | null;
+  source?: 'forecast' | 'longterm';
+  model?: string;
+  leadDays?: number;
+  fetchedAt?: string;
+  tempMean?: number | null;
+  tempMaxP10?: number | null;
+  tempMaxP90?: number | null;
+  tempMinP10?: number | null;
+  tempMinP90?: number | null;
+  precipProbability?: number | null;
+}
+
+export interface WeatherWeeklyAverage {
+  start: string;
+  end: string;
+  days: number;
+  avgTempMax: number | null;
+  avgTempMin: number | null;
+  avgTemp: number | null;
+  bandP10: number | null;
+  bandP90: number | null;
+  precipProbabilityAvg: number | null;
+}
+
+export interface WeatherLongtermSummary {
+  days: number;
+  from: string;
+  to: string;
+  tempMaxMin: number | null;
+  tempMaxMax: number | null;
+  tempMinMin: number | null;
+  tempMinMax: number | null;
+  bandP10: number | null;
+  bandP90: number | null;
+  avgPrecipProbability: number | null;
+}
+
+export interface CityLongterm {
+  available: boolean;
+  source: string;
+  stale: boolean;
+  model: string;
+  members: number | null;
+  precipThresholdMm: number;
+  days: WeatherDay[];
+  summary: WeatherLongtermSummary | null;
+  weekly: WeatherWeeklyAverage[];
+  updatedAt: string | null;
+  expiresAt: string | null;
 }
 
 export interface WeatherTrends {
@@ -553,6 +604,18 @@ export interface CityWeather {
   name: string;
   forecast: WeatherDay[];
   trends: WeatherTrends | null;
+  // 按日期合并后的 1~40 天（1~16 天确定性预报 + 17~40 天集合统计）
+  days40: WeatherDay[];
+  longterm: CityLongterm;
+}
+
+export interface WeatherCacheState {
+  updatedAt: string | null;
+  expiresAt: string | null;
+  ttlSeconds: number;
+  state: string;
+  maxStaleSeconds?: number;
+  stale?: boolean;
 }
 
 export interface WeatherResult {
@@ -560,6 +623,8 @@ export interface WeatherResult {
   cachedSecondsAgo: number;
   cities: CityWeather[];
   failed: { city: string; error: string }[];
+  cache?: { forecast: WeatherCacheState; longterm: WeatherCacheState };
+  longterm?: { model: string; days: number; precipThresholdMm: number; failed: { city: string; error: string }[] };
 }
 
 export function fetchWeather({ fresh = false } = {}): Promise<WeatherResult> {
@@ -567,7 +632,7 @@ export function fetchWeather({ fresh = false } = {}): Promise<WeatherResult> {
 }
 
 // 天气前端缓存：stale-while-revalidate — 切 tab 重新挂载时先展示上次数据，后台拉新
-const WEATHER_CACHE_KEY = 'marius:weatherCache:v1';
+const WEATHER_CACHE_KEY = 'marius:weatherCache:v2';
 
 export function readWeatherCache(): WeatherResult | null {
   try {

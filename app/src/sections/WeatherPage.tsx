@@ -19,7 +19,18 @@ const C = {
   bar2: '#B7C4B0',
   danger: '#B4452F',
   connect: '#6B8060',
+  band: 'rgba(183,196,176,0.32)',
 };
+
+type Range = 7 | 16 | 40;
+
+// 17–40 天来自 EC46 集合统计：实线=16天数值预报，虚线=长期集合中位数，
+// 阴影=P10–P90 区间；长期段不展示确定性的天气现象/湿度/风力/紫外线。
+const isLong = (d: WeatherDay) => d.source === 'longterm';
+const precipOf = (d: WeatherDay) => (isLong(d) ? d.precipProbability ?? null : d.precip);
+const bandOf = (d: WeatherDay): [number, number] | null =>
+  d.tempMaxP10 != null && d.tempMaxP90 != null ? [d.tempMaxP10, d.tempMaxP90] : null;
+const dateLabelStep = (n: number) => (n > 20 ? 5 : n > 12 ? 2 : 1);
 
 function useCanvas(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -53,8 +64,9 @@ function TempChart({ forecast }: { forecast: WeatherDay[] }) {
   const draw = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const iw = w - PAD.l - PAD.r;
     const ih = h - PAD.t - PAD.b;
-    const maxT = Math.max(...forecast.map((d) => d.tempMax)) + 2;
-    const minT = Math.min(...forecast.map((d) => d.tempMin)) - 2;
+    const bands = forecast.map(bandOf).filter((b): b is [number, number] => b != null);
+    const maxT = Math.max(...forecast.map((d) => d.tempMax), ...bands.map((b) => b[1])) + 2;
+    const minT = Math.min(...forecast.map((d) => d.tempMin), ...bands.map((b) => b[0])) - 2;
     const x = (i: number) => PAD.l + (iw * (i + 0.5)) / forecast.length;
     const y = (t: number) => PAD.t + ih * (1 - (t - minT) / (maxT - minT));
 
@@ -70,29 +82,67 @@ function TempChart({ forecast }: { forecast: WeatherDay[] }) {
       ctx.textAlign = 'right';
       ctx.fillText(`${t}°`, PAD.l - 5, y(t) + 3);
     }
-    // X 轴日期（隔一天显示）
+    // X 轴日期（按天数抽稀，40 天时每 5 天一个刻度）
     ctx.textAlign = 'center';
+    const step = dateLabelStep(forecast.length);
     forecast.forEach((d, i) => {
-      if (i % 2 === 0) {
+      if (i % step === 0 || i === forecast.length - 1) {
         ctx.fillStyle = C.faint;
         ctx.fillText(d.date.slice(5), x(i), h - 7);
       }
     });
-    // 最高温线 / 最低温线
-    const line = (key: 'tempMax' | 'tempMin', color: string) => {
+    // 长期段：P10–P90 区间阴影（只覆盖集合统计的日期）
+    const ltIdx = forecast.map((d, i) => (isLong(d) ? i : -1)).filter((i) => i >= 0);
+    if (ltIdx.length > 0) {
+      ctx.beginPath();
+      let started = false;
+      for (const i of ltIdx) {
+        const b = bandOf(forecast[i]);
+        if (!b) continue;
+        const px = x(i);
+        const py = y(b[1]);
+        if (started) ctx.lineTo(px, py);
+        else {
+          ctx.moveTo(px, py);
+          started = true;
+        }
+      }
+      for (let k = ltIdx.length - 1; k >= 0; k--) {
+        const b = bandOf(forecast[ltIdx[k]]);
+        if (!b) continue;
+        ctx.lineTo(x(ltIdx[k]), y(b[0]));
+      }
+      ctx.closePath();
+      ctx.fillStyle = C.band;
+      ctx.fill();
+    }
+    // 最高温/最低温：16 天预报实线，长期集合中位数虚线（衔接处首尾相连）
+    const firstLong = forecast.findIndex(isLong);
+    const seg = (key: 'tempMax' | 'tempMin', color: string, from: number, to: number, dash: boolean) => {
+      if (from < 0 || to < from) return;
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.6;
+      ctx.setLineDash(dash ? [4, 3] : []);
       ctx.beginPath();
-      forecast.forEach((d, i) => (i === 0 ? ctx.moveTo(x(i), y(d[key])) : ctx.lineTo(x(i), y(d[key]))));
+      for (let i = from; i <= to; i++) {
+        const px = x(i);
+        const py = y(forecast[i][key]);
+        if (i === from) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
       ctx.stroke();
+      ctx.setLineDash([]);
     };
-    line('tempMax', C.ink);
-    line('tempMin', C.faint);
-    // 数据点 + 首末日温度标注
+    const solidEnd = firstLong < 0 ? forecast.length - 1 : firstLong;
+    seg('tempMax', C.ink, 0, solidEnd, false);
+    seg('tempMin', C.faint, 0, solidEnd, false);
+    seg('tempMax', C.connect, firstLong, forecast.length - 1, true);
+    seg('tempMin', C.bar2, firstLong, forecast.length - 1, true);
+    // 数据点
     forecast.forEach((d, i) => {
-      ctx.fillStyle = C.ink;
+      ctx.fillStyle = isLong(d) ? C.connect : C.ink;
       ctx.beginPath();
-      ctx.arc(x(i), y(d.tempMax), 2, 0, Math.PI * 2);
+      ctx.arc(x(i), y(d.tempMax), isLong(d) ? 1.6 : 2, 0, Math.PI * 2);
       ctx.fill();
     });
     ctx.fillStyle = C.ink;
@@ -121,8 +171,15 @@ function TempChart({ forecast }: { forecast: WeatherDay[] }) {
         ctx.lineWidth = 1.6;
         ctx.stroke();
       }
-      // 浮层：日期 + 最高/最低温，靠右时翻转避免溢出
-      const lines = [`${d.date} ${d.week}`, `最高 ${d.tempMax}°C · 最低 ${d.tempMin}°C`];
+      // 浮层：日期 + 最高/最低温（长期段附 P10–P90 区间），靠右时翻转避免溢出
+      const b = bandOf(d);
+      const lines = [
+        `${d.date} ${d.week} · ${isLong(d) ? `长期集合 · 第${d.leadDays}天` : '16天数值预报'}`,
+        `最高 ${d.tempMax}°C · 最低 ${d.tempMin}°C`,
+      ];
+      if (b) lines.push(`P10–P90 ${b[0]}~${b[1]}°C`);
+      if (isLong(d)) lines.push(`降水概率 ${d.precipProbability ?? '—'}%（≥1mm）`);
+      else lines.push(`降水概率 ${d.precip ?? '—'}%`);
       ctx.font = '11px sans-serif';
       const tw = Math.max(...lines.map((s) => ctx.measureText(s).width)) + 16;
       const th = lines.length * 16 + 10;
@@ -188,20 +245,20 @@ function PrecipChart({ forecast }: { forecast: WeatherDay[] }) {
     ctx.fillText('雨天口径 30%', PAD.l + 4, y(30) - 4);
 
     ctx.textAlign = 'center';
+    const step = dateLabelStep(forecast.length);
     forecast.forEach((d, i) => {
-      ctx.fillStyle = C.bar;
-      ctx.fillRect(x(i) - bw / 2, y(d.precip), bw, PAD.t + ih - y(d.precip));
-      if (d.precip > 30) {
-        ctx.fillStyle = C.link;
-        ctx.fillRect(x(i) - bw / 2, y(d.precip), bw, PAD.t + ih - y(d.precip));
-      }
-      if (i % 2 === 0) {
+      const v = precipOf(d);
+      if (v == null) return;
+      const long = isLong(d);
+      ctx.fillStyle = long ? C.bar2 : v > 30 ? C.link : C.bar;
+      ctx.fillRect(x(i) - bw / 2, y(v), bw, PAD.t + ih - y(v));
+      if (i % step === 0 || i === forecast.length - 1) {
         ctx.fillStyle = C.faint;
         ctx.fillText(d.date.slice(5), x(i), h - 7);
       }
-      if (d.precip > 0) {
+      if (v > 0 && (forecast.length <= 16 || i % 2 === 0)) {
         ctx.fillStyle = C.muted;
-        ctx.fillText(String(d.precip), x(i), y(d.precip) - 3);
+        ctx.fillText(String(Math.round(v)), x(i), y(v) - 3);
       }
     });
   };
@@ -238,6 +295,7 @@ export default function WeatherPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [city, setCity] = useState('上海');
   const [hits, setHits] = useState<SceneHit[]>([]);
+  const [range, setRange] = useState<Range>(40);
 
   const load = async (fresh = false) => {
     if (fresh) setRefreshing(true);
@@ -267,6 +325,11 @@ export default function WeatherPage() {
 
   const current: CityWeather | null = useMemo(() => data?.find((c) => c.name === city) ?? null, [data, city]);
 
+  // 图表/明细按 7/16/40 天切换；days40 已按日期合并，长期数据缺失时自然退化为 16 天
+  const allDays: WeatherDay[] = current?.days40?.length ? current.days40 : current?.forecast ?? [];
+  const visibleDays: WeatherDay[] = useMemo(() => allDays.slice(0, range), [allDays, range]);
+  const hasLongterm = Boolean(current?.longterm?.available) && visibleDays.some(isLong);
+
   useEffect(() => {
     if (!current) return;
     fetchSceneRules().then((s) => setHits(evaluateSceneRules(s.rules, current)));
@@ -281,7 +344,8 @@ export default function WeatherPage() {
           <div className="text-[12px] font-light tracking-[0.3em] text-ink-faint">05 /</div>
           <h1 className="mt-2 text-[28px] font-bold leading-none">天气面板</h1>
           <p className="mt-3 text-[13px] text-ink-muted">
-            Open-Meteo 16 天数值预报 + 二十四节气中长期节奏；下方「场景规则命中」按配置后台阈值实时判定
+            Open-Meteo 16 天数值预报 + ECMWF EC46 40 天集合预测（P10/P50/P90）+ 二十四节气中长期节奏；
+            下方「场景规则命中」按配置后台阈值实时判定
           </p>
         </div>
         <div className="flex items-center gap-3 text-[11px] text-ink-muted">
@@ -348,6 +412,27 @@ export default function WeatherPage() {
             ))}
           </div>
 
+          {/* 预测区间切换 */}
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            <span className="text-[11.5px] text-ink-muted">预测区间</span>
+            <div className="flex rounded-md border border-edge-strong bg-surface-card p-0.5">
+              {([7, 16, 40] as Range[]).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setRange(r)}
+                  className={`rounded px-3 py-1 text-[12px] transition-colors ${
+                    range === r ? 'bg-action-primary text-surface-card' : 'text-ink-secondary hover:bg-surface-subtle'
+                  }`}
+                >
+                  {r} 天
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-ink-muted">
+              1–16 天：数值预报（实线）；17–40 天：EC46 集合统计（虚线 + P10–P90 阴影），只表达趋势与概率
+            </span>
+          </div>
+
           {/* 概览指标 */}
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <MetricCard
@@ -380,34 +465,125 @@ export default function WeatherPage() {
             />
           </div>
 
+          {/* 40 天长期展望（EC46 集合统计） */}
+          <div className="mt-4 border border-edge bg-surface-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[13px] font-semibold">40 天长期展望</h3>
+                <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px] text-ink-secondary">
+                  {current.longterm?.model ?? 'ECMWF EC46'} · {current.longterm?.members ?? '—'} 个集合成员
+                </span>
+                {current.longterm?.stale && (
+                  <span className="rounded-full bg-stage-peak-bg px-2 py-0.5 text-[11px] text-stage-peak-fg">历史缓存</span>
+                )}
+              </div>
+              <div className="text-[11px] text-ink-muted">
+                {current.longterm?.updatedAt && (
+                  <span>长期数据更新于 {new Date(current.longterm.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                )}
+                {current.longterm?.expiresAt && (
+                  <span> · 有效期至 {new Date(current.longterm.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>
+                )}
+              </div>
+            </div>
+
+            {!current.longterm?.available || !current.longterm.summary ? (
+              <p className="mt-3 text-[12px] text-ink-muted">
+                长期预测暂不可用（接口失败且无有效历史缓存），已降级为 16 天数值预报。
+              </p>
+            ) : (
+              <>
+                <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <div>
+                    <div className="text-[11px] text-ink-muted">40 天最高温区间（P10–P90）</div>
+                    <div className="mt-1 flex items-end gap-1">
+                      <span className="text-[26px] font-bold leading-none text-ink-primary">
+                        {current.longterm.summary.bandP10 ?? '—'}~{current.longterm.summary.bandP90 ?? '—'}
+                      </span>
+                      <span className="mb-0.5 text-[12px] text-ink-muted">°C</span>
+                    </div>
+                    <div className="mt-1.5 text-[11px] text-ink-muted">
+                      P50 最高温 {current.longterm.summary.tempMaxMin ?? '—'}~{current.longterm.summary.tempMaxMax ?? '—'}°C ·
+                      P50 最低温 {current.longterm.summary.tempMinMin ?? '—'}~{current.longterm.summary.tempMinMax ?? '—'}°C
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-ink-muted">平均降水概率</div>
+                    <div className="mt-1 flex items-end gap-1">
+                      <span className="text-[26px] font-bold leading-none" style={{ color: C.link }}>
+                        {current.longterm.summary.avgPrecipProbability ?? '—'}
+                      </span>
+                      <span className="mb-0.5 text-[12px] text-ink-muted">%</span>
+                    </div>
+                    <div className="mt-1.5 text-[11px] text-ink-muted">
+                      日降水 ≥ {current.longterm.precipThresholdMm}mm 的集合成员占比
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-ink-muted">周平均温度</div>
+                    <div className="mt-1.5 space-y-1">
+                      {(current.longterm.weekly ?? []).map((w) => (
+                        <div key={w.start} className="flex items-center gap-2 text-[11.5px]">
+                          <span className="w-24 shrink-0 text-ink-muted">{w.start.slice(5)}–{w.end.slice(5)}</span>
+                          <span className="w-12 text-right font-semibold text-ink-primary">{w.avgTemp ?? '—'}°C</span>
+                          <span className="text-[10.5px] text-ink-faint">
+                            {w.bandP10 != null && w.bandP90 != null ? `P10–P90 ${w.bandP10}~${w.bandP90}°C` : '预报段'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-3 text-[11px] leading-4 text-ink-muted">
+                  长期预测来自集合预报：温度给 P50 与 P10–P90 区间，降水只给“达到阈值的成员占比”，
+                  不展示确定性的天气现象/湿度/风力结论；越往后区间越宽属正常现象。
+                </p>
+              </>
+            )}
+          </div>
+
           {/* 图表 */}
           <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="border border-edge bg-surface-card p-5">
-              <h3 className="mb-3 text-[13px] font-semibold">16日温度趋势</h3>
-              <TempChart forecast={current.forecast} />
-              <div className="mt-2 flex gap-4 text-[11px] text-ink-muted">
-                <span className="flex items-center gap-1.5"><span className="inline-block h-[2px] w-4" style={{ background: C.ink }} /> 最高温</span>
-                <span className="flex items-center gap-1.5"><span className="inline-block h-[2px] w-4" style={{ background: C.faint }} /> 最低温</span>
+              <h3 className="mb-3 text-[13px] font-semibold">{range}日温度趋势</h3>
+              <TempChart forecast={visibleDays} />
+              <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-ink-muted">
+                <span className="flex items-center gap-1.5"><span className="inline-block h-[2px] w-4" style={{ background: C.ink }} /> 最高温（16天预报）</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-[2px] w-4" style={{ background: C.faint }} /> 最低温（16天预报）</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-[2px] w-4 border-t border-dashed" style={{ borderColor: C.connect }} /> 长期集合中位数（虚线）</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-4" style={{ background: C.band, border: `1px solid ${C.bar2}` }} /> P10–P90 区间</span>
               </div>
             </div>
             <div className="border border-edge bg-surface-card p-5">
-              <h3 className="mb-3 text-[13px] font-semibold">16日降水概率</h3>
-              <PrecipChart forecast={current.forecast} />
-              <div className="mt-2 flex gap-4 text-[11px] text-ink-muted">
-                <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5" style={{ background: C.link }} /> 雨天（&gt;30%）</span>
-                <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5" style={{ background: C.bar }} /> 非雨天</span>
+              <h3 className="mb-3 text-[13px] font-semibold">{range}日降水概率</h3>
+              <PrecipChart forecast={visibleDays} />
+              <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-ink-muted">
+                <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5" style={{ background: C.link }} /> 预报雨天（&gt;30%）</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5" style={{ background: C.bar }} /> 预报非雨天</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5" style={{ background: C.bar2 }} /> 长期集合（≥{current.longterm?.precipThresholdMm ?? 1}mm 概率）</span>
               </div>
+              {hasLongterm && (
+                <p className="mt-2 text-[11px] text-ink-muted">
+                  长期段为集合成员中“日降水 ≥ {current.longterm?.precipThresholdMm ?? 1}mm”的占比，不是确定性降水量。
+                </p>
+              )}
             </div>
           </div>
 
-          {/* 16天预报明细（窄屏横向滚动） */}
+          {/* 预报明细（窄屏横向滚动）：1–16 天数数值预报 + 17–40 天集合统计 */}
           <div className="mt-4 border border-edge bg-surface-card">
-            <div className="border-b border-edge px-5 py-3 text-[13px] font-semibold">16天预报明细</div>
+            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-edge px-5 py-3">
+              <div className="text-[13px] font-semibold">{range}天预报明细</div>
+              <div className="text-[11px] text-ink-muted">
+                1–16 天：数值预报；17–40 天：EC46 集合统计（天气/湿度/风力/紫外线无集合口径，显示「—」）
+              </div>
+            </div>
             <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-[12px]">
+            <table className="w-full min-w-[780px] text-[12px]">
               <thead>
                 <tr className="border-b border-edge-muted text-left text-[11px] text-ink-muted">
                   <th className="px-5 py-2 font-normal">日期</th>
+                  <th className="px-2 py-2 font-normal">来源</th>
                   <th className="px-2 py-2 font-normal">天气</th>
                   <th className="px-2 py-2 text-right font-normal">温度</th>
                   <th className="px-2 py-2 text-right font-normal">降水</th>
@@ -417,20 +593,36 @@ export default function WeatherPage() {
                 </tr>
               </thead>
               <tbody>
-                {current.forecast.map((d, i) => (
-                  <tr key={d.date} className={`border-b border-edge-muted last:border-0 ${i === 0 ? 'bg-surface-subtle' : ''}`}>
-                    <td className="px-5 py-2 text-ink-primary">
-                      {d.date} {d.week}
-                      {i === 0 && <span className="ml-2 rounded bg-action-primary px-1.5 py-0.5 text-[10px] text-surface-card">今天</span>}
-                    </td>
-                    <td className="px-2 py-2 text-ink-secondary">{d.weather}</td>
-                    <td className="px-2 py-2 text-right text-ink-primary">{d.tempMin}~{d.tempMax}°C</td>
-                    <td className="px-2 py-2 text-right" style={{ color: d.precip > 30 ? C.link : C.ink }}>{d.precip}%</td>
-                    <td className="px-2 py-2 text-right text-ink-secondary">{d.humidity}%</td>
-                    <td className="px-2 py-2 text-right text-ink-secondary">{d.windScale}级</td>
-                    <td className="px-2 py-2 text-right text-ink-secondary">{d.uvIndex}</td>
-                  </tr>
-                ))}
+                {visibleDays.map((d, i) => {
+                  const long = isLong(d);
+                  const b = bandOf(d);
+                  const pp = precipOf(d);
+                  return (
+                    <tr key={d.date} className={`border-b border-edge-muted last:border-0 ${i === 0 ? 'bg-surface-subtle' : ''}`}>
+                      <td className="px-5 py-2 text-ink-primary">
+                        {d.date} {d.week}
+                        {i === 0 && <span className="ml-2 rounded bg-action-primary px-1.5 py-0.5 text-[10px] text-surface-card">今天</span>}
+                      </td>
+                      <td className="px-2 py-2">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] ${long ? 'bg-surface-subtle text-ink-secondary' : 'bg-stage-connect-bg text-stage-connect-fg'}`}>
+                          {long ? '长期集合' : '16天预报'}
+                        </span>
+                      </td>
+                      <td className="px-2 py-2 text-ink-secondary">{d.weather ?? '—'}</td>
+                      <td className="px-2 py-2 text-right text-ink-primary">
+                        {d.tempMin}~{d.tempMax}°C
+                        {b && <div className="text-[10px] text-ink-faint">P10–P90 {b[0]}~{b[1]}°C</div>}
+                      </td>
+                      <td className="px-2 py-2 text-right" style={{ color: pp != null && pp > 30 ? C.link : C.ink }}>
+                        {pp == null ? '—' : `${pp}%`}
+                        {long && <div className="text-[10px] text-ink-faint">≥{current.longterm?.precipThresholdMm ?? 1}mm 成员占比</div>}
+                      </td>
+                      <td className="px-2 py-2 text-right text-ink-secondary">{d.humidity != null ? `${d.humidity}%` : '—'}</td>
+                      <td className="px-2 py-2 text-right text-ink-secondary">{d.windScale != null ? `${d.windScale}级` : '—'}</td>
+                      <td className="px-2 py-2 text-right text-ink-secondary">{d.uvIndex ?? '—'}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             </div>

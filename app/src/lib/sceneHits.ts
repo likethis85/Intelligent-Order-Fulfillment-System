@@ -61,7 +61,7 @@ function evalRule(rule: SceneRule, city: CityWeather, today: Date): Omit<SceneHi
     }
     case 'rain-snow': {
       const th = num(p0) ?? 30;
-      const rainy = w.filter((d) => d.precip > th);
+      const rainy = w.filter((d) => (d.precip ?? 0) > th);
       return {
         status: rainy.length >= 2 ? 'hit' : 'miss', // 对齐 weather 项目「未来7天雨天数≥2」
         metric: `7天雨天 ${rainy.length} 天${rainy.length > 0 ? `（${rainy[0].date.slice(5)} 起）` : ''}`,
