@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Product } from './products';
-import { fetchSamplesByCodes } from './api';
+import { fetchProductsByCodes, fetchSamplesByCodes } from './api';
 
 export const ProductsContext = createContext<Product[]>([]);
 
@@ -74,14 +74,26 @@ export function useProductResolver(
       return;
     }
     let cancelled = false;
-    fetchSamplesByCodes(missing)
-      .then((res) => { if (!cancelled) setExtras(res.items ?? []); })
-      .catch(() => { if (!cancelled) setExtras([]); });
+    // 商品池可能因缓存过期或大响应中断而缺新上架款号：
+    // 缺的款号先按 codes 单独补商品库，再补样衣库（样衣阶段款只在这里查得到）。
+    Promise.allSettled([fetchProductsByCodes(missing), fetchSamplesByCodes(missing)])
+      .then(([prodRes, sampleRes]) => {
+        if (cancelled) return;
+        const list: Product[] = [];
+        if (prodRes.status === 'fulfilled') list.push(...(prodRes.value ?? []));
+        if (sampleRes.status === 'fulfilled') list.push(...(sampleRes.value.items ?? []));
+        setExtras(list);
+      });
     return () => { cancelled = true; };
   }, [key, products]);
   return useMemo(() => {
     const productMap = new Map(products.map((p) => [p.id.toLowerCase(), p]));
-    const sampleMap = new Map(extras.map((p) => [p.id.toLowerCase(), p]));
+    // 补齐结果：商品库按款号查到的优先于样衣（同款号以后者为准前先占位）
+    const sampleMap = new Map<string, Product>();
+    for (const p of extras) {
+      const k = p.id.toLowerCase();
+      if (!productMap.has(k) && !sampleMap.has(k)) sampleMap.set(k, p);
+    }
 
     return (id: string) => {
       const lower = id.toLowerCase();

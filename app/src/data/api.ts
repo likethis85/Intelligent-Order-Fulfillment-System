@@ -129,6 +129,14 @@ export async function fetchProducts({ force = false } = {}): Promise<Product[]> 
   }
 }
 
+// GET /api/products?codes=a,b,c → 只取指定款号（商品池缓存缺失时按款号补齐）
+export async function fetchProductsByCodes(codes: string[]): Promise<Product[]> {
+  if (codes.length === 0) return [];
+  const q = new URLSearchParams({ codes: codes.join(',') });
+  const data = await jsonFetch<{ items: Product[] }>(`/products?${q.toString()}`, undefined, 90_000);
+  return data.items ?? [];
+}
+
 // GET /api/products/:id → 单个 Product
 export function fetchProduct(id: string): Promise<Product> {
   return jsonFetch<Product>(`/products/${encodeURIComponent(id)}`);

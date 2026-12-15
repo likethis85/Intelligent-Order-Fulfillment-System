@@ -154,6 +154,10 @@ async function loadAllProducts() {
   }
   // 统一按 BI 打标/属性推导角色
   for (const p of all) p.roles = deriveRoles(p);
+  console.log(
+    `[products] 商品池 items=${all.length}（领猫 ${vscmItems.length} · BI 独有 ${biOnlyItems.length + productOnlyItems.length} · 样衣 ${sampleOnlyItems.length}）` +
+      ` biRows=${bi.totalRows} masterRows=${productMaster.totalRows}`,
+  );
   return {
     items: all,
     totalCount: totalCount + sampleOnlyItems.length,
@@ -181,16 +185,23 @@ router.get('/', async (req, res) => {
   try {
     if (req.query.fresh === 'true') clearProductsCache();
     const { items, totalCount, vscmCount, biOnlyCount, bi } = await loadAllProducts();
-    const biHit = items.filter((p) => p.biMatched).length;
+    // ?codes=a,b,c 只回这几个款号：货盘商品池可能因缓存过期/大响应中断而缺新款，
+    // 前端用这个接口把缺的款号单独补齐，避免整页显示成款号占位。
+    const wanted = String(req.query.codes || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const picked = wanted.length > 0 ? items.filter((p) => wanted.includes(p.id)) : items;
+    const biHit = picked.filter((p) => p.biMatched).length;
     res.json({
       updatedAt: new Date().toISOString(),
-      count: items.length,
+      count: picked.length,
       totalCount,
       vscmCount,
       biOnlyCount,
       biTotalRows: bi.totalRows,
       biMatched: biHit,
-      items,
+      items: picked,
       source: 'vscm+bi',
     });
   } catch (err) {
