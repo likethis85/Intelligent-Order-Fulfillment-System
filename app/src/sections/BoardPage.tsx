@@ -23,7 +23,7 @@ interface Filters {
   noTransit: boolean;  // 仅无在途
   minConv: number;     // 转化率 ≥ %
   minSignRate: number; // 签收率 ≥ %（= 1 − SUM(退货数量)/SUM(销售数量)）
-  maxReturn: number;   // 退货率 ≤ %
+  maxReturn: number;   // 发货退货率 ≤ %（Σ发货后退货/Σ实发）
   minNewBuyer: number; // 拉新率 ≥ %
 }
 
@@ -63,7 +63,7 @@ function aiReplyFallback(q: string): ChatMsg {
   if (/清仓|库存|滞销/.test(q))
     return {
       from: 'ai',
-      text: '建议按清仓策略：只看无在途、预估可用 ≥200 的款，转化率 ≥5% 保证动销，退货率 ≤30% 避免清出售后压力。要应用吗？',
+      text: '建议按清仓策略：只看无在途、预估可用 ≥200 的款，转化率 ≥5% 保证动销，发货退货率 ≤30% 避免清出售后压力。要应用吗？',
       patch: { noTransit: true, minStock: 200, minConv: 5, maxReturn: 30 },
     };
   if (/拉新|新客/.test(q))
@@ -75,19 +75,19 @@ function aiReplyFallback(q: string): ChatMsg {
   if (/利润|毛利|赚钱/.test(q))
     return {
       from: 'ai',
-      text: '利润导向建议：价格带高、退货率 ≤30% 的款，零售/成本比 ≥2.8 的优先。建议峰值时段释放。要应用吗？',
+      text: '利润导向建议：价格带高、发货退货率 ≤30% 的款，零售/成本比 ≥2.8 的优先。建议峰值时段释放。要应用吗？',
       patch: { bands: ['高'], maxReturn: 30 },
     };
   const catHit = DIM.cats.find((c) => q.includes(c));
   if (catHit)
     return {
       from: 'ai',
-      text: `已理解：本场聚焦「${catHit}」。建议叠加退货率 ≤80% 的底线。要应用吗？`,
+      text: `已理解：本场聚焦「${catHit}」。建议叠加发货退货率 ≤80% 的底线。要应用吗？`,
       patch: { cats: [catHit], maxReturn: 80 },
     };
   return {
     from: 'ai',
-    text: '我可以按这些维度帮你定策略：品类 / 波段 / 季节 / 上新年份 / 价格带 / 库存条件 / 转化率·签收率·退货率·拉新率阈值 / 无在途。试试说"清一波库存"或"这场主打拉新"。',
+    text: '我可以按这些维度帮你定策略：品类 / 波段 / 季节 / 上新年份 / 价格带 / 库存条件 / 转化率·签收率·发货退货率·拉新率阈值 / 无在途。试试说"清一波库存"或"这场主打拉新"。',
   };
 }
 
@@ -360,6 +360,13 @@ export default function BoardPage({
 
   // 预估剩余可用数：剩余库存卡片按 SKC 颜色行汇总的 estimate；缺失时退回主仓库存
   const estimateOf = (p: Product) => remainingMap.get(p.id.toLowerCase())?.totals.estimate;
+  // 发货退货率 = Σ发货后退货 / Σ实发：与卡片上的「发货退货」、主推/经典判定同一口径。
+  // 没有实发量或字段缺失时返回 null，阈值对它不设限（与原来的「无退货数据不卡」一致）。
+  const afterShipRateOf = (p: Product): number | null => {
+    const rq = Number(p.afterShipReturnQty);
+    const sq = Number(p.shippedQty);
+    return Number.isFinite(rq) && Number.isFinite(sq) && sq > 0 && rq >= 0 ? rq / sq : null;
+  };
 
   const pool = useMemo(
     () =>
@@ -385,8 +392,8 @@ export default function BoardPage({
           // 签收率 = 1 − 总退货率（SUM 退货数量 / SUM 销售数量）；没有退货数据的款不算达标
           (f.minSignRate <= 0 ||
             (p.returnRate != null && p.returnRate > 0 && (1 - p.returnRate) * 100 >= f.minSignRate)) &&
-          // 无退货率数据的款不卡阈值（避免 NaN 比较误杀）
-          (p.returnRate == null || p.returnRate * 100 <= f.maxReturn) &&
+          // 发货退货率阈值：没有实发量/发货后退货数据的款不卡（避免 NaN 比较误杀）
+          ((afterShipRateOf(p) ?? 0) * 100 <= f.maxReturn) &&
           p.newBuyer * 100 >= f.minNewBuyer,
       ),
     [f, PRODUCTS, remainingMap],
@@ -542,7 +549,8 @@ export default function BoardPage({
                 价格带：基于各品类相对价格调整，非固定价格划分
                 <span className="mx-1.5">·</span>
                 指标阈值：转化率、拉新率为款级占比，≥ 阈值才保留；签收率 = 1 − 总退货率（含发货前+发货后），
-                没有退货数据的款不算达标；退货率 ≤ 也是总退货率（Σ退货数量/Σ销售数量），无数据的款不设限
+                没有退货数据的款不算达标；发货退货率 ≤ 与卡片、角色判定同口径（Σ发货后退货/Σ实发），
+                无实发数据的款不设限
               </div>
             </div>
             <button onClick={() => setF(DEFAULT_FILTERS)} className="ml-auto shrink-0 pt-0.5 text-[11px] text-ink-muted hover:text-ink-primary">清空条件</button>
@@ -577,7 +585,7 @@ export default function BoardPage({
             <Chip on={f.noTransit} label="仅无在途" onClick={() => setF((x) => ({ ...x, noTransit: !x.noTransit }))} />
           </Dim>
           <Dim label="指标阈值">
-            {[['转化率≥%', 'minConv', f.minConv], ['签收率≥%', 'minSignRate', f.minSignRate], ['退货率≤%', 'maxReturn', f.maxReturn], ['拉新率≥%', 'minNewBuyer', f.minNewBuyer]].map(([label, key, val]) => (
+            {[['转化率≥%', 'minConv', f.minConv], ['签收率≥%', 'minSignRate', f.minSignRate], ['发货退货率≤%', 'maxReturn', f.maxReturn], ['拉新率≥%', 'minNewBuyer', f.minNewBuyer]].map(([label, key, val]) => (
               <label key={key as string} className="flex items-center gap-1 text-[11.5px] text-ink-secondary">
                 {label as string}
                 <input

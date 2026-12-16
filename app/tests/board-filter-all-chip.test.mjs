@@ -63,9 +63,16 @@ test('退货率默认上限 100%（等于默认不卡退货率）', () => {
 test('指标阈值里有签收率，位于转化率和退货率之间', () => {
   const conv = code.indexOf("['转化率≥%', 'minConv'");
   const sign = code.indexOf("['签收率≥%', 'minSignRate'");
-  const ret = code.indexOf("['退货率≤%', 'maxReturn'");
-  assert.ok(conv > 0 && sign > conv && ret > sign, '顺序：转化率 → 签收率 → 退货率');
+  const ret = code.indexOf("['发货退货率≤%', 'maxReturn'");
+  assert.ok(conv > 0 && sign > conv && ret > sign, '顺序：转化率 → 签收率 → 发货退货率');
   assert.ok(code.includes('(1 - p.returnRate) * 100 >= f.minSignRate'), '签收率 = 1 − 总退货率（SUM 退货数量/SUM 销售数量）');
+});
+
+test('发货退货率阈值 = Σ发货后退货/Σ实发，无实发数据不设限', () => {
+  assert.ok(code.includes('p.afterShipReturnQty'), '读发货后退货数量');
+  assert.ok(code.includes('p.shippedQty'), '读实发数量');
+  assert.ok(code.includes('(afterShipRateOf(p) ?? 0) * 100 <= f.maxReturn'), '阈值口径改为发货退货率');
+  assert.ok(!code.includes('p.returnRate * 100 <= f.maxReturn'), '不再用总退货率卡阈值');
 });
 
 test('配件 / 赠品整类排除：品类选项不列、候选池也不出现', () => {
@@ -126,6 +133,6 @@ test('筛选面板顶部写明 季节 / 价格带 / 指标阈值 的口径', () 
   assert.ok(code.includes('组合值（如「秋冬」）选「秋」也算命中'), '季节组合值说明与筛选实现一致');
   assert.ok(code.includes('价格带：基于各品类相对价格调整，非固定价格划分'), '价格带口径');
   assert.ok(code.includes('签收率 = 1 − 总退货率（含发货前+发货后）'), '签收率口径');
-  assert.ok(code.includes('Σ退货数量/Σ销售数量'), '退货率数量口径');
+  assert.ok(code.includes('Σ发货后退货/Σ实发'), '发货退货率数量口径');
   assert.ok(code.includes('没有退货数据的款不算达标'), '无数据不算签收达标');
 });

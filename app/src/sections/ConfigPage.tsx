@@ -349,7 +349,7 @@ export default function ConfigPage({ canEditRules = true }: { canEditRules?: boo
                 {([
                   ['minStock', '最低现货（件）'],
                   ['minConv', '最低转化率（%）'],
-                  ['maxReturn', '最高退货率（%）'],
+                  ['maxReturn', '最高发货退货率（%）'],
                   ['minNewBuyer', '最低拉新率（%）'],
                 ] as const).map(([k, label]) => (
                   <label key={k} className="flex items-center gap-2">
