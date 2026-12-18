@@ -147,6 +147,21 @@ async function loadAllProducts() {
 
   // 5) union：领猫大货在前，BI-only 居中，研发样衣款号在后
   const all = [...vscmItems, ...biOnlyItems, ...productOnlyItems, ...sampleOnlyItems];
+  // 样衣阶段规则：款号在领猫样衣库里（stage=sample）时，主名称优先取领猫样衣名。
+  // 领猫样衣名是打样确认的名称；BI 款式卡/大货商品名常是占位或录错
+  // （如 ME19FW015 领猫样衣名「皮质手套」，BI 款式卡却写成「针织冷帽」，小名才是「皮质手套」）。
+  const sampleNameById = new Map(
+    (samplesResult?.items || [])
+      .filter((s) => s.stage === 'sample' && s.id && String(s.name || '').trim())
+      .map((s) => [String(s.id).toLowerCase(), String(s.name).trim()]),
+  );
+  for (const p of all) {
+    const sampleName = sampleNameById.get(String(p.id).toLowerCase());
+    if (!sampleName) continue;
+    p.name = sampleName;
+    // 小名与主名称重复时清掉，避免卡片上同一名称显示两行
+    if (String(p.sub || '').trim() === sampleName) p.sub = '';
+  }
   // BI 独有款与样衣款补钉钉核价表兜底（销售价 + 总成本）
   for (const p of [...biOnlyItems, ...productOnlyItems, ...sampleOnlyItems]) {
     applyHengjiSalesPriceFallback(p);
