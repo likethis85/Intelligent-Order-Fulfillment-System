@@ -1692,6 +1692,12 @@ function effectiveMprice(override: string | undefined, p: Product): number {
   return parsePriceNumber(p.mprice);
 }
 
+// 空字符串 override 一律当作没有 override：
+// 以前清空售价输入框会把 "" 写进 priceOverrides，之后核价表补上价格也会被这个 "" 盖住，显示成空白。
+function nonEmptyOverride(v: string | undefined): string | undefined {
+  return v !== undefined && v.trim() !== '' ? v : undefined;
+}
+
 // BI 面料里只写了「羊毛/棉」这类材质词，没有仓库/色卡/米数等实质信息，对排货没帮助
 // 这种短串里只渲染属性（material），product.material 已经承担展示，所以直接隐藏
 const FABRIC_MATERIAL_NOISE = new Set([
@@ -3915,10 +3921,12 @@ const FIELDS: FieldRow[] = [
     show: () => true,
     aggregate: true, // 多款号时合并展示（每款独立可编辑）
     render: (p, tpl, ctx) => {
-      const text = ctx.priceOverride !== undefined ? ctx.priceOverride : p.price;
-      const isOverridden = ctx.priceOverride !== undefined && ctx.priceOverride !== (p.price ?? '');
-      const mText = ctx.mpriceOverride !== undefined ? ctx.mpriceOverride : (p.mprice ?? '');
-      const mOverridden = ctx.mpriceOverride !== undefined && ctx.mpriceOverride !== (p.mprice ?? '');
+      const priceOv = nonEmptyOverride(ctx.priceOverride);
+      const mpriceOv = nonEmptyOverride(ctx.mpriceOverride);
+      const text = priceOv !== undefined ? priceOv : p.price;
+      const isOverridden = priceOv !== undefined && priceOv !== (p.price ?? '');
+      const mText = mpriceOv !== undefined ? mpriceOv : (p.mprice ?? '');
+      const mOverridden = mpriceOv !== undefined && mpriceOv !== (p.mprice ?? '');
       return (
         <>
           <div className="text-center">
@@ -3940,7 +3948,7 @@ const FIELDS: FieldRow[] = [
             </div>
           </div>
           {p.priceNote && !isOverridden && <span className={`ml-1 text-[10px] ${RED}`}>{p.priceNote}</span>}
-          {tpl === 'mazong' && (p.mprice || ctx.mpriceOverride !== undefined) && (
+          {tpl === 'mazong' && (p.mprice || nonEmptyOverride(ctx.mpriceOverride) !== undefined) && (
             <div className="mt-0.5">
               <PriceEditor
                 value={mText}
@@ -3963,7 +3971,7 @@ const FIELDS: FieldRow[] = [
           {ps.map((p) => {
             const short = shortNames.get(p.id);
             const isShortOverridden = Boolean(getShortOverride(ctx.restockShortNames, p.id));
-            const ov = ctx.priceOverrides?.[p.id];
+            const ov = nonEmptyOverride(ctx.priceOverrides?.[p.id]);
             const text = ov !== undefined ? ov : p.price;
             const isOverridden = ov !== undefined && ov !== (p.price ?? '');
             return (
@@ -3996,13 +4004,13 @@ const FIELDS: FieldRow[] = [
               </div>
             );
           })}
-          {tpl === 'mazong' && ps.some((p) => p.mprice || ctx.mpriceOverrides?.[p.id] !== undefined) && (
+          {tpl === 'mazong' && ps.some((p) => p.mprice || nonEmptyOverride(ctx.mpriceOverrides?.[p.id]) !== undefined) && (
             <div className="mt-1 border-t border-edge-muted" />
           )}
           {tpl === 'mazong' && ps.map((p) => {
             const short = shortNames.get(p.id);
             const isShortOverridden = Boolean(getShortOverride(ctx.restockShortNames, p.id));
-            const ov = ctx.mpriceOverrides?.[p.id];
+            const ov = nonEmptyOverride(ctx.mpriceOverrides?.[p.id]);
             const hasM = p.mprice || ov !== undefined;
             if (!hasM) return null;
             const text = ov !== undefined ? ov : (p.mprice ?? '');
@@ -4138,7 +4146,7 @@ const FIELDS: FieldRow[] = [
             const short = shortNames.get(p.id);
             const isShortOverridden = Boolean(getShortOverride(ctx.restockShortNames, p.id));
             const ov = ctx.mcostOverrides?.[p.id];
-            const mpriceOv = ctx.mpriceOverrides?.[p.id];
+            const mpriceOv = nonEmptyOverride(ctx.mpriceOverrides?.[p.id]);
             const hasM = p.mprice || ov !== undefined || mpriceOv !== undefined;
             if (!hasM) return null;
             const text = roundCost(ov !== undefined ? ov : '');
@@ -7459,7 +7467,17 @@ export default function TraysPage({
                       {visibleFields.map((f) => {
                         // 售价 / 马总价 setter：复用同一 upd 闭包即可
                         const savePrice = (pid: string, v: string) =>
-                          upd((t) => ({ ...t, priceOverrides: { ...(t.priceOverrides || {}), [pid]: v } }));
+                          upd((t) => {
+                            // 空字符串 = 清除 override，不能把 "" 留在货盘里盖掉自动价格
+                            if (v.trim() === '') {
+                              const next = { ...(t.priceOverrides || {}) };
+                              delete next[pid];
+                              const m = { ...t };
+                              if (Object.keys(next).length > 0) m.priceOverrides = next; else delete m.priceOverrides;
+                              return m;
+                            }
+                            return { ...t, priceOverrides: { ...(t.priceOverrides || {}), [pid]: v } };
+                          });
                         const clearPrice = (pid: string) =>
                           upd((t) => {
                             const next = { ...(t.priceOverrides || {}) };
@@ -7469,7 +7487,16 @@ export default function TraysPage({
                             return m;
                           });
                         const saveMprice = (pid: string, v: string) =>
-                          upd((t) => ({ ...t, mpriceOverrides: { ...(t.mpriceOverrides || {}), [pid]: v } }));
+                          upd((t) => {
+                            if (v.trim() === '') {
+                              const next = { ...(t.mpriceOverrides || {}) };
+                              delete next[pid];
+                              const m = { ...t };
+                              if (Object.keys(next).length > 0) m.mpriceOverrides = next; else delete m.mpriceOverrides;
+                              return m;
+                            }
+                            return { ...t, mpriceOverrides: { ...(t.mpriceOverrides || {}), [pid]: v } };
+                          });
                         const clearMprice = (pid: string) =>
                           upd((t) => {
                             const next = { ...(t.mpriceOverrides || {}) };
