@@ -20,3 +20,7 @@ test('货盘类型下拉框应用 TYPE_COLOR 且不带冲突的 bg-transparent',
   // TYPE_COLOR 里的类型底色仍是整块 badge 样式（含 bg-*）
   assert.ok(src.includes("马总直播货盘: 'bg-stage-return-fg text-white font-semibold'"));
 });
+
+test('货盘顶部工具栏按钮组右对齐', () => {
+  assert.ok(src.includes('tray-actions flex items-center justify-end gap-2 print:hidden'));
+});
