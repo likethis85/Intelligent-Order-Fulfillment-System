@@ -7232,7 +7232,7 @@ export default function TraysPage({
             </div>
           )}
         </div>
-        <div className="tray-actions flex items-center justify-end gap-2 print:hidden">
+        <div className="tray-actions ml-auto flex items-center justify-end gap-2 print:hidden">
           <button
             onClick={() => onSync('商品')}
             disabled={syncing !== null || !canSync}

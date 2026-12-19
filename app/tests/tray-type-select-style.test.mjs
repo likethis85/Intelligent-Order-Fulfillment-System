@@ -22,5 +22,5 @@ test('货盘类型下拉框应用 TYPE_COLOR 且不带冲突的 bg-transparent',
 });
 
 test('货盘顶部工具栏按钮组右对齐', () => {
-  assert.ok(src.includes('tray-actions flex items-center justify-end gap-2 print:hidden'));
+  assert.ok(src.includes('tray-actions ml-auto flex items-center justify-end gap-2 print:hidden'));
 });
