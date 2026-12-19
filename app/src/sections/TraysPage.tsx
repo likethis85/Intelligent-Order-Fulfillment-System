@@ -1900,7 +1900,7 @@ async function exportSkuExcel(
 ) {
   const XLSX = await loadXlsx();
   // 列与货盘界面字段一一对应；所有可手动覆盖的字段（售价/翻单/面料/成本/尺码/颜色）都走与界面同口径的 override
-  const header = ['货盘', '版块', '坑位', '款号', '名称', '小名', '颜色', '尺码', '售价', '售价注脚', '马总价', '现货', '在途', '库存情况（主仓）', '翻单周期', '面料情况', '成本', '倍率', '成本注脚', '计划放量', '已下单放量', '货值', '直播当天销量', '累计销量'];
+  const header = ['货盘', '版块', '坑位', '款号', '名称', '小名', '颜色', '尺码', '售价', '售价注脚', '马总价', '马总成本', '马总倍率', '现货', '在途', '库存情况（主仓）', '翻单周期', '面料情况', '成本', '倍率', '成本注脚', '计划放量', '已下单放量', '货值', '直播当天销量', '累计销量'];
   const rows: (string | number)[][] = [header];
   const sales = opts.salesByPid || { daily: {}, cumulative: {} };
   const sampleColorsOf = (pid: string, p: Product) => opts.sampleColorsByPid?.[p.id] || opts.sampleColorsByPid?.[pid] || [];
@@ -1921,6 +1921,9 @@ async function exportSkuExcel(
         const priceOut = priceNum > 0 ? priceNum : (p.price ?? '');
         const mpriceNum = effectiveMprice(nonEmptyOverride(t.mpriceOverrides?.[pid]), p);
         const mpriceOut = mpriceNum > 0 ? mpriceNum : '';
+        const mcostRaw = t.mcostOverrides?.[pid] !== undefined ? t.mcostOverrides[pid] : '';
+        const mcostText = roundCost(mcostRaw);
+        const mcostRatio = Number.isFinite(Number(mcostRaw)) && Number(mcostRaw) > 0 && mpriceNum > 0 ? ratioOf(mpriceNum, mcostRaw) : '';
         const costRaw = t.costOverrides?.[pid] !== undefined ? t.costOverrides[pid] : (p.bomCost ?? '');
         const costText = roundCost(costRaw);
         const ratio = priceNum > 0 ? ratioOf(priceNum, costRaw) : '';
@@ -1941,7 +1944,7 @@ async function exportSkuExcel(
           t.name, s.label, `坑位${li + 1}`, pid.toUpperCase(), p.name,
           p.sub && p.sub !== '本' && p.sub.length > 1 ? p.sub : '',
           colorText, sizeText,
-          priceOut, t.priceSuffixOverrides?.[pid] ?? '', mpriceOut,
+          priceOut, t.priceSuffixOverrides?.[pid] ?? '', mpriceOut, mcostText, mcostRatio,
           p.stockMain, p.inTransit, stockText,
           restockText, fabricText,
           costText, ratio, t.costSuffixOverrides?.[pid] ?? '',
@@ -1953,7 +1956,7 @@ async function exportSkuExcel(
     ),
   );
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 7 }, { wch: 8 }, { wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 7 }, { wch: 7 }, { wch: 22 }, { wch: 22 }, { wch: 28 }, { wch: 8 }, { wch: 7 }, { wch: 10 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }];
+  ws['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 7 }, { wch: 8 }, { wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 9 }, { wch: 7 }, { wch: 7 }, { wch: 22 }, { wch: 22 }, { wch: 28 }, { wch: 8 }, { wch: 7 }, { wch: 10 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '款号明细');
   XLSX.writeFile(wb, `${t.name}-${t.date}-款号明细.xlsx`);
