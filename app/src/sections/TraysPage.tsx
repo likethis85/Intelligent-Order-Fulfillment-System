@@ -7202,7 +7202,7 @@ export default function TraysPage({
                   upd((t) => ({ ...t, type: newType, template: newTpl }));
                   toast.success(`货盘类型已切换为「${newType}」`);
                 }}
-                className={`cursor-pointer rounded-sm border border-edge-strong bg-transparent px-2 py-0.5 text-[11px] font-medium outline-none ${TYPE_COLOR[tray.type]}`}
+                className={`cursor-pointer rounded-sm border border-edge-strong px-2 py-0.5 text-[11px] outline-none ${TYPE_COLOR[tray.type]}`}
                 title="点击切换货盘类型/模板"
               >
                 {TRAY_TYPES.map((t) => (
