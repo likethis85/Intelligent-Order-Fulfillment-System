@@ -23,6 +23,7 @@ const KEYED_FIELDS = new Set([
   'restockShortNames',
   'codeSuffixOverrides',
   'sizeRangeOverrides',
+  'sellableOverrides',
   'colorOverrideByLook',
   'colorCodesByLook',
   'colorFgByLook',

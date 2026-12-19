@@ -2,13 +2,14 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import {
   ArrowLeft, ArrowRight, Plus, Eye, EyeOff, ArrowUp, ArrowDown, Pencil, Trash2, X, Check,
   Download, RefreshCw, Search, Sparkles, Bot, Send, MoreHorizontal, Archive, FileText,
-  Camera, History, CircleAlert, Printer, RotateCcw, Palette, PlusCircle,
+  Camera, History, CircleAlert, Printer, RotateCcw, Palette, PlusCircle, Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 // xlsx-js-style 与 exceljs 只在导出时用到，改成点击导出时再动态加载，
 // 否则首屏要多下近 1.5MB（见下方 export* 函数里的 await import）
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import PrintSettingsDialog from '@/components/PrintSettingsDialog';
+import { importSlotsFromTray } from '@/lib/trayImport';
 import {
   TRAY_TYPES, totalQty, matchCandidates, normalizeImageUrl, ossUrlToLocalUpload,
   type NoRestockItem, type Product, type RoleTag, type Tray, type TrayType, type CustomProduct,
@@ -5299,6 +5300,165 @@ function CoverMenuDialog({
   );
 }
 
+// ── 从已有货盘导入坑位 ──
+function ImportSlotsDialog({
+  tray,
+  trays,
+  onImport,
+  onClose,
+}: {
+  tray: Tray;
+  trays: Tray[];
+  onImport: (source: Tray, sectionIds: string[], includeOverrides: boolean) => void;
+  onClose: () => void;
+}) {
+  // 来源：当前货盘之外、未删除、且有坑位的货盘（按日期新的排前面）
+  const sources = useMemo(
+    () =>
+      trays
+        .filter((x) => x.id !== tray.id && !x.trashedAt && (x.sections || []).some((s) => (s.looks || []).length > 0))
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
+    [trays, tray.id],
+  );
+  const [sourceId, setSourceId] = useState(sources[0]?.id ?? '');
+  const source = sources.find((x) => x.id === sourceId) || null;
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [includeOverrides, setIncludeOverrides] = useState(true);
+
+  // 切来源货盘时默认全选有坑位的版块
+  useEffect(() => {
+    const init: Record<string, boolean> = {};
+    for (const sec of source?.sections || []) init[sec.id] = (sec.looks || []).length > 0;
+    setSelected(init);
+  }, [sourceId, source]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const chosenIds = (source?.sections || []).filter((sec) => selected[sec.id]).map((sec) => sec.id);
+  const chosenLooks = (source?.sections || []).filter((sec) => selected[sec.id]).reduce((n, sec) => n + (sec.looks || []).length, 0);
+  const allChecked = (source?.sections || []).length > 0 && chosenIds.length === (source?.sections || []).length;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 print:hidden" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="从已有货盘导入坑位"
+        className="flex max-h-[82vh] w-[min(560px,94vw)] flex-col rounded-lg border border-edge bg-surface-card shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-edge px-5 py-3">
+          <div className="text-[14px] font-semibold text-ink-primary">从已有货盘导入坑位</div>
+          <button type="button" onClick={onClose} className="rounded p-1 text-ink-faint hover:bg-surface-subtle hover:text-ink-primary" title="关闭">
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {sources.length === 0 ? (
+            <div className="py-6 text-center text-[12.5px] text-ink-muted">没有其他带坑位的货盘可以导入。</div>
+          ) : (
+            <>
+              <div className="text-[12px] font-medium text-ink-secondary">来源货盘</div>
+              <select
+                value={sourceId}
+                onChange={(e) => setSourceId(e.target.value)}
+                className="mt-1.5 w-full rounded border border-edge-strong bg-surface-card px-2.5 py-1.5 text-[12.5px] outline-none focus:border-edge"
+              >
+                {sources.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name} · {x.date} · {x.type}（{(x.sections || []).reduce((n, sec) => n + (sec.looks || []).length, 0)} 个坑位）
+                  </option>
+                ))}
+              </select>
+
+              {source && (
+                <>
+                  <div className="mt-4 flex items-center justify-between">
+                    <div className="text-[12px] font-medium text-ink-secondary">选择要导入的版块</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        for (const sec of source.sections || []) next[sec.id] = !allChecked;
+                        setSelected(next);
+                      }}
+                      className="text-[11.5px] text-ink-muted hover:text-ink-primary"
+                    >
+                      {allChecked ? '全不选' : '全选'}
+                    </button>
+                  </div>
+                  <div className="mt-2 divide-y divide-edge rounded border border-edge">
+                    {(source.sections || []).map((sec) => {
+                      const looks = (sec.looks || []).length;
+                      const pids = new Set((sec.looks || []).flatMap((l) => l.pids || []));
+                      const existed = (tray.sections || []).some((x) => (x.label || '').trim() === (sec.label || '').trim());
+                      return (
+                        <label
+                          key={sec.id}
+                          className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-surface-subtle ${looks === 0 ? 'opacity-50' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={!!selected[sec.id]}
+                            disabled={looks === 0}
+                            onChange={(e) => setSelected((m) => ({ ...m, [sec.id]: e.target.checked }))}
+                            className="accent-action-primary"
+                          />
+                          <span className="flex-1 font-medium text-ink-primary">{sec.label}{sec.isBackup ? '（备用）' : ''}</span>
+                          <span className="text-[11.5px] text-ink-muted">
+                            {looks} 坑位 / {pids.size} 款{existed ? ' · 合并到同名版块' : ' · 新建版块'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12px] text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={includeOverrides}
+                      onChange={(e) => setIncludeOverrides(e.target.checked)}
+                      className="mt-0.5 accent-action-primary"
+                    />
+                    <span>
+                      连同来源货盘的手工调整一起导入
+                      <span className="block text-[11px] text-ink-muted">售价 / 翻单 / 面料 / 成本 / 尺码 / 颜色等 override、自定义款与计划翻单明细；当前货盘已有的同款调整不会被覆盖</span>
+                    </span>
+                  </label>
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-edge px-5 py-3">
+          <span className="text-[11.5px] text-ink-muted">
+            {source ? `将导入 ${chosenIds.length} 个版块 / ${chosenLooks} 个坑位` : ''}
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onClose} className="rounded-md border border-edge-strong px-3 py-1.5 text-[12px] hover:border-edge">
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={!source || chosenIds.length === 0 || chosenLooks === 0}
+              onClick={() => { if (source && chosenIds.length > 0) onImport(source, chosenIds, includeOverrides); }}
+              className="rounded-md bg-action-primary px-4 py-1.5 text-[12px] text-white hover:bg-action-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              导入所选版块
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── 主页面 ──
 export default function TraysPage({
   trays, trashedTrays, activeTrayId, onOpenTray, onCreateTray, onUpdateTray, onDeleteTray, onRestoreTray, onPurgeTray, onSync,
@@ -5337,6 +5497,7 @@ export default function TraysPage({
   const [lookColorPicker, setLookColorPicker] = useState<{ sectionId: string; lookId: string; pids: string[]; lookIdx?: number } | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   // 修改记录抽屉：右侧滑出，读 /api/trays/log
   const [showLog, setShowLog] = useState(false);
   const [logEntries, setLogEntries] = useState<TrayOpLogEntry[]>([]);
@@ -7105,6 +7266,15 @@ export default function TraysPage({
               <span className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-500" title={`钉钉文档登录态失效：${hengjiStatus.reason || hengjiStatus.error || '未知'}`} />
             )}
           </button>
+          {!readOnly && (
+            <button
+              onClick={() => setImportOpen(true)}
+              className="flex items-center gap-1.5 rounded-md border border-edge-strong px-3 py-2 text-[12px] hover:border-edge"
+              title="从已有货盘复制版块/坑位到当前货盘"
+            >
+              <Copy size={13} /> 导入坑位
+            </button>
+          )}
           <div className="relative">
             <button
               onClick={() => setExportMenuOpen((v) => !v)}
@@ -8119,6 +8289,20 @@ export default function TraysPage({
           </div>
         );
       })()}
+
+      {importOpen && (
+        <ImportSlotsDialog
+          tray={tray}
+          trays={trays}
+          onClose={() => setImportOpen(false)}
+          onImport={(source, sectionIds, includeOverrides) => {
+            const preview = importSlotsFromTray(tray, source, { sectionIds, includeOverrides }, newId);
+            upd((t) => importSlotsFromTray(t, source, { sectionIds, includeOverrides }, newId).tray);
+            toast.success(`已从「${source.name}」导入 ${preview.addedLooks} 个坑位（${preview.addedPids} 款）`);
+            setImportOpen(false);
+          }}
+        />
+      )}
 
       {/* 坑位主图与多图管理弹窗：所有款式均支持独立上传自传主图 */}
       {coverMenu && (

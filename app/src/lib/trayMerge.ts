@@ -25,6 +25,7 @@ export const KEYED_FIELDS = [
   'restockShortNames',
   'codeSuffixOverrides',
   'sizeRangeOverrides',
+  'sellableOverrides',
   'colorOverrideByLook',
   'colorCodesByLook',
   'colorFgByLook',
