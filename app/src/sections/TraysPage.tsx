@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import PrintSettingsDialog from '@/components/PrintSettingsDialog';
 import {
-  TRAY_TYPES, goodsValue, matchCandidates, normalizeImageUrl, ossUrlToLocalUpload,
+  TRAY_TYPES, totalQty, matchCandidates, normalizeImageUrl, ossUrlToLocalUpload,
   type NoRestockItem, type Product, type RoleTag, type Tray, type TrayType, type CustomProduct,
 } from '@/data/products';
 import { useProducts, useProductsById, useProductResolver } from '@/data/ProductsContext';
@@ -1889,19 +1889,71 @@ async function exportRestockExcel(
 
 // ── 导出款号维度 Excel ──
 // 纯函数：接收 tray + 当前组件里的 byId 查表函数，避免模块级 byId 引用未定义
-async function exportSkuExcel(t: Tray, byId: (pid: string) => Product) {
+async function exportSkuExcel(
+  t: Tray,
+  byId: (pid: string) => Product,
+  opts: {
+    salesByPid?: TraySalesSnap;
+    sampleColorsByPid?: Record<string, string[]>;
+    skcsByPid?: Record<string, Array<{ code: string; color: string }>>;
+  } = {},
+) {
   const XLSX = await loadXlsx();
-  const rows: (string | number)[][] = [['货盘', '版块', '坑位', '款号', '名称', '颜色', '售价', '现货', '在途', '翻单', '计划放量', '已下单放量', '货值']];
-  t.sections.forEach((s) =>
+  // 列与货盘界面字段一一对应；所有可手动覆盖的字段（售价/翻单/面料/成本/尺码/颜色）都走与界面同口径的 override
+  const header = ['货盘', '版块', '坑位', '款号', '名称', '小名', '颜色', '尺码', '售价', '售价注脚', '马总价', '现货', '在途', '库存情况（主仓）', '翻单周期', '面料情况', '成本', '倍率', '成本注脚', '计划放量', '已下单放量', '货值', '直播当天销量', '累计销量'];
+  const rows: (string | number)[][] = [header];
+  const sales = opts.salesByPid || { daily: {}, cumulative: {} };
+  const sampleColorsOf = (pid: string, p: Product) => opts.sampleColorsByPid?.[p.id] || opts.sampleColorsByPid?.[pid] || [];
+  (t.sections || []).filter((s) => s.visible !== false).forEach((s) =>
     s.looks.forEach((l, li) =>
       l.pids.forEach((pid) => {
         const p = byId(pid);
-        rows.push([t.name, s.label, `坑位${li + 1}`, pid.toUpperCase(), p.name, p.colors.join('/'), p.priceNum, p.stockMain, p.inTransit, p.restock ?? '', p.plannedQty, p.orderedQty, goodsValue(p)]);
+        if (!p) return;
+        const lookVisibleColors = t.colorOverrideByLook?.[l.id] !== undefined ? splitColorText(t.colorOverrideByLook[l.id]) : undefined;
+        const sampleExtras = sampleColorsOf(pid, p).filter((c) => !p.colors.includes(c));
+        const defaultColors = p.colors.concat(sampleExtras);
+        // 单款坑位有颜色文案 override 时直接用覆盖文案；多款坑位各款仍按自己的颜色输出
+        const colorText = l.pids.length === 1 && t.colorOverrideByLook?.[l.id] !== undefined
+          ? t.colorOverrideByLook[l.id]
+          : defaultColors.join(' / ');
+        const sizeText = t.sizeRangeOverrides?.[pid] ?? p.sizeRange ?? '';
+        const priceNum = effectivePrice(nonEmptyOverride(t.priceOverrides?.[pid]), p);
+        const priceOut = priceNum > 0 ? priceNum : (p.price ?? '');
+        const mpriceNum = effectiveMprice(nonEmptyOverride(t.mpriceOverrides?.[pid]), p);
+        const mpriceOut = mpriceNum > 0 ? mpriceNum : '';
+        const costRaw = t.costOverrides?.[pid] !== undefined ? t.costOverrides[pid] : (p.bomCost ?? '');
+        const costText = roundCost(costRaw);
+        const ratio = priceNum > 0 ? ratioOf(priceNum, costRaw) : '';
+        const restockText = l.pids.length === 1
+          ? restockCellText([p], t, l.restockShortNames)
+          : (t.restockOverrides?.[pid] !== undefined ? t.restockOverrides[pid] : (p.restock ?? ''));
+        const fabricText = fabricCellText(
+          pid,
+          p,
+          t,
+          lookVisibleColors,
+          [...(p.colors || []), ...sampleColorsOf(pid, p)],
+          opts.skcsByPid?.[String(pid).toLowerCase()] || opts.skcsByPid?.[pid] || [],
+        );
+        const stockText = stockCellText(p, undefined, lookVisibleColors, t.sellableOverrides);
+        const unitPrice = priceNum > 0 ? priceNum : p.priceNum;
+        rows.push([
+          t.name, s.label, `坑位${li + 1}`, pid.toUpperCase(), p.name,
+          p.sub && p.sub !== '本' && p.sub.length > 1 ? p.sub : '',
+          colorText, sizeText,
+          priceOut, t.priceSuffixOverrides?.[pid] ?? '', mpriceOut,
+          p.stockMain, p.inTransit, stockText,
+          restockText, fabricText,
+          costText, ratio, t.costSuffixOverrides?.[pid] ?? '',
+          p.plannedQty, p.orderedQty, unitPrice * totalQty(p),
+          (sales.daily || {})[p.id] ?? (sales.daily || {})[pid] ?? 0,
+          (sales.cumulative || {})[p.id] ?? (sales.cumulative || {})[pid] ?? 0,
+        ]);
       }),
     ),
   );
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 7 }, { wch: 8 }, { wch: 26 }, { wch: 12 }, { wch: 8 }, { wch: 7 }, { wch: 7 }, { wch: 9 }, { wch: 9 }, { wch: 11 }, { wch: 11 }];
+  ws['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 7 }, { wch: 8 }, { wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 7 }, { wch: 7 }, { wch: 22 }, { wch: 22 }, { wch: 28 }, { wch: 8 }, { wch: 7 }, { wch: 10 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '款号明细');
   XLSX.writeFile(wb, `${t.name}-${t.date}-款号明细.xlsx`);
@@ -7067,7 +7119,7 @@ export default function TraysPage({
                   货盘布局（同款盘格式）
                 </button>
                 <button
-                  onMouseDown={(e) => { e.preventDefault(); void exportSkuExcel(tray, fullByIdWithSize); setExportMenuOpen(false); }}
+                  onMouseDown={(e) => { e.preventDefault(); void exportSkuExcel(tray, fullByIdWithCost, { salesByPid, sampleColorsByPid: sampleColorsByCode, skcsByPid: skcsByCode }); setExportMenuOpen(false); }}
                   className="block w-full px-3 py-2 text-left text-[12px] hover:bg-surface-subtle"
                 >
                   款号明细（一行一款）
