@@ -65,6 +65,7 @@ export function diffTray(prev: Tray, next: Tray): TrayOp[] {
   put('面料隐藏行', fmtKeys(prev.fabricHiddenLines, next.fabricHiddenLines), fmtKeyChanges(prev.fabricHiddenLines, next.fabricHiddenLines));
   put('成本', fmtKeys(prev.costOverrides, next.costOverrides), fmtKeyChanges(prev.costOverrides, next.costOverrides));
   put('马总成本', fmtKeys(prev.mcostOverrides, next.mcostOverrides), fmtKeyChanges(prev.mcostOverrides, next.mcostOverrides));
+  put('库存', fmtKeys(prev.stockOverrides, next.stockOverrides), fmtKeyChanges(prev.stockOverrides, next.stockOverrides));
   put('售价', fmtKeys(prev.priceOverrides, next.priceOverrides), fmtKeyChanges(prev.priceOverrides, next.priceOverrides));
   put('售价注脚', fmtKeys(prev.priceSuffixOverrides, next.priceSuffixOverrides), fmtKeyChanges(prev.priceSuffixOverrides, next.priceSuffixOverrides));
   put('成本注脚', fmtKeys(prev.costSuffixOverrides, next.costSuffixOverrides), fmtKeyChanges(prev.costSuffixOverrides, next.costSuffixOverrides));

@@ -21,6 +21,7 @@ export const KEYED_FIELDS = [
   'costSuffixOverrides',
   'mpriceOverrides',
   'mcostOverrides',
+  'stockOverrides',
   'restockOverrides',
   'restockShortNames',
   'codeSuffixOverrides',

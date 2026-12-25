@@ -37,7 +37,7 @@ test('exportSkuExcel 的字段走与界面同口径的 override', () => {
   assert.ok(fn.includes('t.costSuffixOverrides?.[pid]'));
   // 面料/库存/尺码/颜色 override
   assert.ok(fn.includes('fabricCellText('));
-  assert.ok(fn.includes('stockCellText(p, undefined, lookVisibleColors, t.sellableOverrides)'));
+  assert.ok(fn.includes('stockCellText(p, undefined, lookVisibleColors, t.sellableOverrides, t.stockOverrides?.[pid])'));
   assert.ok(fn.includes('t.sizeRangeOverrides?.[pid]'));
   assert.ok(fn.includes('t.colorOverrideByLook?.[l.id]'));
   // 货值按最终售价（override 后的售价）计算

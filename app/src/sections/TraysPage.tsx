@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, ArrowRight, Plus, Eye, EyeOff, ArrowUp, ArrowDown, Pencil, Trash2, X, Check,
   Download, RefreshCw, Search, Sparkles, Bot, Send, MoreHorizontal, Archive, FileText,
@@ -1391,6 +1391,98 @@ function SizeEditor({
   );
 }
 
+// 通用文本单元格编辑器：点击/悬停铅笔进入输入，单行 Enter 保存、多行失焦或 Cmd/Ctrl+Enter 保存，Esc 取消，× 清除 override
+function EditableTextCell({
+  value,
+  isOverridden = false,
+  onSave,
+  onClear,
+  placeholder = '—',
+  multiline = true,
+  className = '',
+  textClassName = '',
+  display,
+  disabled = false,
+  title = '点击编辑',
+  clickToEdit = true,
+  showEditButton = true,
+}: {
+  value: string;
+  isOverridden?: boolean;
+  onSave: (v: string) => void;
+  onClear?: () => void;
+  placeholder?: string;
+  multiline?: boolean;
+  className?: string;
+  textClassName?: string;
+  display?: ReactNode;
+  disabled?: boolean;
+  title?: string;
+  clickToEdit?: boolean;
+  showEditButton?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
+  const commit = () => {
+    const trimmed = draft.trim();
+    if (trimmed !== value) onSave(trimmed);
+    setEditing(false);
+  };
+  if (editing) {
+    const props = {
+      autoFocus: true,
+      value: draft,
+      onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(e.target.value),
+      onBlur: commit,
+      onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (e.key === 'Escape') { e.preventDefault(); setDraft(value); setEditing(false); return; }
+        if (!multiline && e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur(); return; }
+        if (multiline && (e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur(); }
+      },
+      placeholder,
+      className: `${textClassName} w-full min-w-[56px] rounded border border-edge-strong bg-surface-card px-1 py-0.5 text-center outline-none`,
+    };
+    return multiline
+      ? <textarea {...props} rows={Math.max(2, draft.split('\n').length)} />
+      : <input {...props} />;
+  }
+  const editable = !disabled;
+  return (
+    <div
+      className={`group/editcell relative ${className}`}
+      onClick={editable && clickToEdit ? (e) => { e.stopPropagation(); setEditing(true); } : undefined}
+      title={editable ? title : undefined}
+    >
+      <div className={`${editable && clickToEdit ? 'cursor-text' : ''} ${textClassName}`}>
+        {display ?? (value
+          ? value.split('\n').map((line, i) => <div key={i}>{line || '\u00a0'}</div>)
+          : <span className="text-ink-faint">{placeholder}</span>)}
+      </div>
+      {editable && isOverridden && onClear && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onClear(); }}
+          className="absolute -right-1.5 -top-1.5 z-10 rounded-full bg-surface-card p-0.5 text-ink-faint hover:text-stage-return-fg"
+          title="清除自定义内容，恢复自动数据"
+        >
+          <X size={9} />
+        </button>
+      )}
+      {editable && showEditButton && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setEditing(true); }}
+          className="absolute right-0 top-0 z-10 rounded p-0.5 text-ink-faint opacity-0 transition-opacity hover:text-ink-primary group-hover/editcell:opacity-100 print:hidden"
+          title={title}
+        >
+          <Pencil size={10} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // 查找款号是否存在手动覆盖的修饰名（忽略大小写）
 function getShortOverride(overrides?: Record<string, string>, pid?: string): string | undefined {
   if (!overrides || !pid) return undefined;
@@ -1667,7 +1759,8 @@ function ratioOf(price: string | number | undefined, cost: string | number | und
 
 // 成本显示取整数（BI 源数据 159.6 / 142.13 等小数 → 显示 160 / 142）；编辑保存也用整数
 function roundCost(raw: string | number | undefined): string {
-  const n = Number(raw ?? '');
+  if (raw === undefined || raw === null || String(raw).trim() === '') return '';
+  const n = Number(raw);
   if (!Number.isFinite(n)) return '';
   return String(Math.round(n));
 }
@@ -1939,7 +2032,7 @@ async function exportSkuExcel(
           [...(p.colors || []), ...sampleColorsOf(pid, p)],
           opts.skcsByPid?.[String(pid).toLowerCase()] || opts.skcsByPid?.[pid] || [],
         );
-        const stockText = stockCellText(p, undefined, lookVisibleColors, t.sellableOverrides);
+        const stockText = stockCellText(p, undefined, lookVisibleColors, t.sellableOverrides, t.stockOverrides?.[pid]);
         const unitPrice = priceNum > 0 ? priceNum : p.priceNum;
         rows.push([
           t.name, s.label, `坑位${li + 1}`, pid.toUpperCase(), p.name,
@@ -2149,7 +2242,8 @@ const sellableKey = (pid: string, color: string) => `${pid.toLowerCase().trim()}
 
 // 库存情况（主仓）文本：跟 FIELDS.库存情况（主仓）.render 同款
 // 领猫款用 p.stock 颜色聚合；BI 独有用 stockMain + inTransit；都没有则 '—'
-function stockCellText(p: Product, short?: string, visibleColors?: string[], sellableOverrides?: Record<string, string>): string {
+function stockCellText(p: Product, short?: string, visibleColors?: string[], sellableOverrides?: Record<string, string>, stockOverride?: string): string {
+  if (stockOverride !== undefined) return stockOverride;
   const prefix = short ? `${short} ` : '';
   const lines = p.stock ?? [];
   if (lines.length === 0) {
@@ -2392,7 +2486,7 @@ async function exportTrayLayoutExcel(
       const shortNames = ps.length > 1 ? computeRestockShortNames(ps, l.restockShortNames || t.restockShortNames) : new Map<string, string>();
       // 导出的库存表和颜色行走同一口径：勾掉的颜色不导出它的库存
       const visibleColors = t.colorOverrideByLook?.[l.id] ? splitColorText(t.colorOverrideByLook[l.id]) : undefined;
-      return ps.map((p) => stockCellText(p, shortNames.get(p.id), visibleColors, t.sellableOverrides)).join('\n');
+      return ps.map((p) => stockCellText(p, shortNames.get(p.id), visibleColors, t.sellableOverrides, t.stockOverrides?.[p.id])).join('\n');
     } },
     { label: '翻单周期\n（下单日开始计算）', labelBlue: true, height: 60, get: (l) => restockCellText(l.pids.map(byId), t, l.restockShortNames) },
     {
@@ -3477,6 +3571,14 @@ interface FieldRenderCtx {
   onClearCost?: (pid: string) => void;
   onSaveMcost?: (pid: string, value: string) => void;
   onClearMcost?: (pid: string) => void;
+  stockOverrides?: Record<string, string>;
+  onSaveStock?: (pid: string, value: string) => void;
+  onClearStock?: (pid: string) => void;
+  onSaveRestockOverride?: (pid: string, value: string) => void;
+  onClearRestockOverride?: (pid: string) => void;
+  onSaveFabricOverride?: (pid: string, value: string) => void;
+  onClearFabricOverride?: (pid: string) => void;
+  onSaveCustomName?: (pid: string, value: string) => void;
   codeSuffixOverride?: string;
   onSaveCodeSuffix?: (pid: string, value: string) => void;
   sizeRangeOverride?: string;
@@ -3735,7 +3837,19 @@ const FIELDS: FieldRow[] = [
       <>
         {p.sub && p.sub !== '本' && p.sub.length > 1 && <div className="text-[12.5px] font-semibold leading-5">{p.sub}</div>}
         <div className="text-[12.5px] font-semibold leading-5 flex items-center justify-center gap-1">
-          <span>{p.name}</span>
+          {p.isCustom ? (
+            <EditableTextCell
+              value={p.name}
+              onSave={(v) => { if (v) ctx.onSaveCustomName?.(p.id, v); }}
+              placeholder="点击录入商品名称"
+              multiline={false}
+              disabled={ctx.readOnly}
+              textClassName="text-[12.5px] font-semibold leading-5"
+              title="编辑自定义款商品名称"
+            />
+          ) : (
+            <span>{p.name}</span>
+          )}
           {p.isCustom && (
             <span className="shrink-0 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 px-1 py-0.2 text-[9px] font-normal" title="未在库自定义款 · 后期同步商品库后自动更新">
               未入库
@@ -3773,7 +3887,19 @@ const FIELDS: FieldRow[] = [
         <>
           {subs.length > 0 && <div className="text-[12.5px] font-semibold leading-5">{subs.join(' / ')}</div>}
           <div className="text-[12.5px] font-semibold leading-5 flex items-center justify-center gap-1">
-            <span>{nameLine}</span>
+            {ps.length === 1 && ps[0].isCustom ? (
+              <EditableTextCell
+                value={ps[0].name}
+                onSave={(v) => { if (v) ctx.onSaveCustomName?.(ps[0].id, v); }}
+                placeholder="点击录入商品名称"
+                multiline={false}
+                disabled={ctx.readOnly}
+                textClassName="text-[12.5px] font-semibold leading-5"
+                title="编辑自定义款商品名称"
+              />
+            ) : (
+              <span>{nameLine}</span>
+            )}
             {hasCustom && (
               <span className="shrink-0 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 px-1 py-0.2 text-[9px] font-normal" title="未在库自定义款 · 后期同步商品库后自动更新">
                 未入库
@@ -4004,7 +4130,7 @@ const FIELDS: FieldRow[] = [
             </div>
           </div>
           {p.priceNote && !isOverridden && <span className={`ml-1 text-[10px] ${RED}`}>{p.priceNote}</span>}
-          {tpl === 'mazong' && (p.mprice || nonEmptyOverride(ctx.mpriceOverride) !== undefined) && (
+          {tpl === 'mazong' && (p.mprice || nonEmptyOverride(ctx.mpriceOverride) !== undefined || p.isCustom) && (
             <div className="mt-0.5">
               <PriceEditor
                 value={mText}
@@ -4060,14 +4186,14 @@ const FIELDS: FieldRow[] = [
               </div>
             );
           })}
-          {tpl === 'mazong' && ps.some((p) => p.mprice || nonEmptyOverride(ctx.mpriceOverrides?.[p.id]) !== undefined) && (
+          {tpl === 'mazong' && ps.some((p) => p.mprice || nonEmptyOverride(ctx.mpriceOverrides?.[p.id]) !== undefined || p.isCustom) && (
             <div className="mt-1 border-t border-edge-muted" />
           )}
           {tpl === 'mazong' && ps.map((p) => {
             const short = shortNames.get(p.id);
             const isShortOverridden = Boolean(getShortOverride(ctx.restockShortNames, p.id));
             const ov = nonEmptyOverride(ctx.mpriceOverrides?.[p.id]);
-            const hasM = p.mprice || ov !== undefined;
+            const hasM = p.mprice || ov !== undefined || p.isCustom;
             if (!hasM) return null;
             const text = ov !== undefined ? ov : (p.mprice ?? '');
             const isOverridden = ov !== undefined && ov !== (p.mprice ?? '');
@@ -4243,13 +4369,62 @@ const FIELDS: FieldRow[] = [
     label: '库存情况（主仓）',
     show: () => true,
     aggregate: true,
-    render: (p, _tpl, ctx) => renderStockForProduct(p, undefined, undefined, undefined, sellableOpts(ctx, p.id)),
+    render: (p, _tpl, ctx) => {
+      const ov = ctx.stockOverrides?.[p.id];
+      if (ov !== undefined || p.isCustom) {
+        return (
+          <EditableTextCell
+            value={ov ?? ''}
+            isOverridden={ov !== undefined}
+            onSave={(v) => ctx.onSaveStock?.(p.id, v)}
+            onClear={() => ctx.onClearStock?.(p.id)}
+            placeholder="点击录入库存"
+            textClassName="text-[11px] leading-5 text-ink-primary"
+            className="w-full min-h-[28px]"
+            disabled={ctx.readOnly}
+            title="编辑库存情况（主仓）"
+          />
+        );
+      }
+      return renderStockForProduct(p, undefined, undefined, undefined, sellableOpts(ctx, p.id));
+    },
     aggregateRender: (ps, _tpl, ctx) => {
       // 颜色行里勾掉的颜色，对应库存也隐藏（没设颜色 override 时显示全部）
       const visibleColors = ctx.colorOverride ? splitColorText(ctx.colorOverride) : undefined;
-      if (ps.length === 1) {
-        return renderStockForProduct(ps[0], undefined, undefined, visibleColors, sellableOpts(ctx, ps[0].id));
-      }
+      const stockNode = (p: Product, short?: string, shortNode?: ReactNode): ReactNode => {
+        const ov = ctx.stockOverrides?.[p.id];
+        if (ov !== undefined || p.isCustom) {
+          return (
+            <div className="flex w-full items-start justify-center gap-1">
+              {shortNode}
+              <EditableTextCell
+                value={ov ?? ''}
+                isOverridden={ov !== undefined}
+                onSave={(v) => ctx.onSaveStock?.(p.id, v)}
+                onClear={() => ctx.onClearStock?.(p.id)}
+                placeholder="点击录入库存"
+                textClassName="text-[11px] leading-5 text-ink-primary"
+                className="min-w-0 flex-1"
+                disabled={ctx.readOnly}
+                title="编辑库存情况（主仓）"
+              />
+            </div>
+          );
+        }
+        return (
+          <EditableTextCell
+            value=""
+            display={renderStockForProduct(p, short, shortNode, visibleColors, sellableOpts(ctx, p.id))}
+            onSave={(v) => ctx.onSaveStock?.(p.id, v)}
+            textClassName=""
+            className="w-full"
+            clickToEdit={false}
+            disabled={ctx.readOnly}
+            title="手动编辑库存情况（主仓）"
+          />
+        );
+      };
+      if (ps.length === 1) return stockNode(ps[0]);
       const shortNames = computeRestockShortNames(ps, ctx.restockShortNames);
       return (
         <div className="w-full text-center text-ink-primary leading-5 space-y-1">
@@ -4265,7 +4440,7 @@ const FIELDS: FieldRow[] = [
                 onClear={() => ctx.onClearRestockShortName?.(p.id)}
               />
             ) : null;
-            return <div key={p.id}>{renderStockForProduct(p, short, shortNode, visibleColors, sellableOpts(ctx, p.id))}</div>;
+            return <div key={p.id}>{stockNode(p, short, shortNode)}</div>;
           })}
         </div>
       );
@@ -4278,6 +4453,27 @@ const FIELDS: FieldRow[] = [
     aggregate: true,
     render: (p) => <div className={`${RED} text-[12.5px] font-bold w-full leading-snug whitespace-pre-line`}>{p.restock}</div>,
     aggregateRender: (ps, _tpl, ctx) => {
+      // 自定义款（领猫/BI 里没有的款）：服务端查不到翻单数据，直接格子内手填
+      if (ps.every((p) => p.isCustom)) {
+        return (
+          <div className="w-full space-y-0.5">
+            {ps.map((p) => (
+              <EditableTextCell
+                key={p.id}
+                value={ctx.restockOverrides?.[p.id] ?? p.restock ?? ''}
+                isOverridden={ctx.restockOverrides?.[p.id] !== undefined}
+                onSave={(v) => ctx.onSaveRestockOverride?.(p.id, v)}
+                onClear={() => ctx.onClearRestockOverride?.(p.id)}
+                placeholder="点击录入翻单周期"
+                textClassName={`${RED} text-[12.5px] font-bold w-full leading-snug [word-break:keep-all]`}
+                className="w-full min-h-[28px]"
+                disabled={ctx.readOnly}
+                title="编辑翻单周期"
+              />
+            ))}
+          </div>
+        );
+      }
       const pids = ps.map((p) => p.id);
       const restockOverrides = ctx.restockOverrides || {};
       const shortNames = computeRestockShortNames(ps, ctx.restockShortNames);
@@ -4441,6 +4637,30 @@ const FIELDS: FieldRow[] = [
       );
     },
     aggregateRender: (ps, _tpl, ctx) => {
+      // 自定义款（领猫/BI 里没有的款）：面料查询查不到，直接格子内手填
+      if (ps.every((p) => p.isCustom)) {
+        return (
+          <div className="w-full space-y-0.5">
+            {ps.map((p) => {
+              const ov = ctx.fabricOverrides?.[p.id];
+              return (
+                <EditableTextCell
+                  key={p.id}
+                  value={ov !== undefined ? ov : (p.fabric ?? '')}
+                  isOverridden={ov !== undefined}
+                  onSave={(v) => ctx.onSaveFabricOverride?.(p.id, v)}
+                  onClear={() => ctx.onClearFabricOverride?.(p.id)}
+                  placeholder="点击录入面料情况"
+                  textClassName={`${BLUE} w-full leading-4`}
+                  className="w-full min-h-[28px]"
+                  disabled={ctx.readOnly}
+                  title="编辑面料情况"
+                />
+              );
+            })}
+          </div>
+        );
+      }
       // 一格内按 pid 堆叠；每个 pid 的文本/注脚/清除按钮独立；只有一个放大镜（一次性搜所有 pid）
       const pids = ps.map((p) => p.id);
       const fabricOverrides = ctx.fabricOverrides || {};
@@ -7889,6 +8109,74 @@ export default function TraysPage({
                             return { ...t, sizeRangeOverrides: { ...(t.sizeRangeOverrides || {}), [pid]: v } };
                           });
                         const clearSizeRange = (pid: string) => saveSizeRange(pid, '');
+                        const saveStock = (pid: string, v: string) =>
+                          upd((t) => {
+                            if (v.trim() === '') {
+                              const next = { ...(t.stockOverrides || {}) };
+                              delete next[pid];
+                              const m = { ...t };
+                              if (Object.keys(next).length > 0) m.stockOverrides = next; else delete m.stockOverrides;
+                              return m;
+                            }
+                            return { ...t, stockOverrides: { ...(t.stockOverrides || {}), [pid]: v } };
+                          });
+                        const clearStock = (pid: string) =>
+                          upd((t) => {
+                            const next = { ...(t.stockOverrides || {}) };
+                            delete next[pid];
+                            const m = { ...t };
+                            if (Object.keys(next).length > 0) m.stockOverrides = next; else delete m.stockOverrides;
+                            return m;
+                          });
+                        const saveRestockOverride = (pid: string, v: string) =>
+                          upd((t) => {
+                            if (v.trim() === '') {
+                              const next = { ...(t.restockOverrides || {}) };
+                              delete next[pid];
+                              const m = { ...t };
+                              if (Object.keys(next).length > 0) m.restockOverrides = next; else delete m.restockOverrides;
+                              return m;
+                            }
+                            return { ...t, restockOverrides: { ...(t.restockOverrides || {}), [pid]: v } };
+                          });
+                        const clearRestockOverride = (pid: string) =>
+                          upd((t) => {
+                            const next = { ...(t.restockOverrides || {}) };
+                            delete next[pid];
+                            const m = { ...t };
+                            if (Object.keys(next).length > 0) m.restockOverrides = next; else delete m.restockOverrides;
+                            return m;
+                          });
+                        const saveFabricOverride = (pid: string, v: string) =>
+                          upd((t) => {
+                            if (v.trim() === '') {
+                              const next = { ...(t.fabricOverrides || {}) };
+                              delete next[pid];
+                              const m = { ...t };
+                              if (Object.keys(next).length > 0) m.fabricOverrides = next; else delete m.fabricOverrides;
+                              return m;
+                            }
+                            return { ...t, fabricOverrides: { ...(t.fabricOverrides || {}), [pid]: v } };
+                          });
+                        const clearFabricOverride = (pid: string) =>
+                          upd((t) => {
+                            const next = { ...(t.fabricOverrides || {}) };
+                            delete next[pid];
+                            const m = { ...t };
+                            if (Object.keys(next).length > 0) m.fabricOverrides = next; else delete m.fabricOverrides;
+                            return m;
+                          });
+                        const saveCustomName = (pid: string, v: string) =>
+                          upd((t) => {
+                            const custom = t.customProducts || {};
+                            const lower = pid.toLowerCase();
+                            const key = Object.keys(custom).find((k) => k.toLowerCase() === lower) || lower;
+                            const prev = custom[key] || { id: pid.toUpperCase(), name: pid.toUpperCase() };
+                            return {
+                              ...t,
+                              customProducts: { ...custom, [key]: { ...prev, id: prev.id || pid, name: v || prev.name } },
+                            };
+                          });
                         return (
                         <tr key={f.label} className={f.rowCls ?? ''}>
                           <td className={`${labelCell} ${f.labelCls ?? ''}`}>{f.label}</td>
@@ -7962,6 +8250,14 @@ export default function TraysPage({
                                     sizeRangeOverrides: tray.sizeRangeOverrides,
                                     onSaveSizeRange: saveSizeRange,
                                     onClearSizeRange: clearSizeRange,
+                                    stockOverrides: tray.stockOverrides,
+                                    onSaveStock: saveStock,
+                                    onClearStock: clearStock,
+                                    onSaveRestockOverride: saveRestockOverride,
+                                    onClearRestockOverride: clearRestockOverride,
+                                    onSaveFabricOverride: saveFabricOverride,
+                                    onClearFabricOverride: clearFabricOverride,
+                                    onSaveCustomName: saveCustomName,
                                     colorOverride: tray.colorOverrideByLook?.[l.id],
                                     colorFgByColor: tray.colorFgByLook?.[l.id],
                                     sampleColorsByPid: sampleColorsByCode,
@@ -8053,6 +8349,14 @@ export default function TraysPage({
                                      sizeRangeOverrides: tray.sizeRangeOverrides,
                                      onSaveSizeRange: saveSizeRange,
                                      onClearSizeRange: clearSizeRange,
+                                     stockOverrides: tray.stockOverrides,
+                                     onSaveStock: saveStock,
+                                     onClearStock: clearStock,
+                                     onSaveRestockOverride: saveRestockOverride,
+                                     onClearRestockOverride: clearRestockOverride,
+                                     onSaveFabricOverride: saveFabricOverride,
+                                     onClearFabricOverride: clearFabricOverride,
+                                     onSaveCustomName: saveCustomName,
                                     onSaveFabricNote: saveFabricNote,
                                     onClearFabricNote: clearFabricNote,
                                     readOnly,

@@ -176,6 +176,7 @@ export interface Tray {
   colorFgByLook?: Record<string, Record<string, string>>; // 颜色字色（lookId → 颜色名 → #rrggbb），商品名称下面那行颜色按此上色；没设 = 默认灰字
   costOverrides?: Record<string, string>; // BOM 成本手动编辑（pid → "123.45"），per-tray 优先于 BI bom商品成本；清空 = 清除 override
   mcostOverrides?: Record<string, string>; // 马总 BOM 成本手动编辑（仅马总场显示），per-tray 优先；清空 = 清除 override
+  stockOverrides?: Record<string, string>; // 库存情况（主仓）手动编辑（pid → 多行文本，如「白色现货 10\n黑色在途 20」），自定义款/手工维护库存用
   sizeRangeOverrides?: Record<string, string>; // 尺码范围手动编辑（pid → "S~XL" / "均码"），per-tray 优先于 BI ETL 聚合的 sizeRange；清空 = 清除 override
   sellableOverrides?: Record<string, string>; // 可售量手动编辑（`pid|颜色` → 数字文案），只对有云仓的颜色生效；清空 = 回到「现货+在途-云仓」自动算
   customProducts?: Record<string, CustomProduct>; // 自定义款信息（未在库商品）：pid.toLowerCase() -> { id, name }

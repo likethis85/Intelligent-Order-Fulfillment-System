@@ -33,6 +33,7 @@ const PID_MAP_FIELDS = [
   'costSuffixOverrides',
   'mpriceOverrides',
   'mcostOverrides',
+  'stockOverrides',
   'costOverrides',
   'sizeRangeOverrides',
   'codeSuffixOverrides',

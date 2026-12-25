@@ -19,6 +19,7 @@ const KEYED_FIELDS = new Set([
   'costSuffixOverrides',
   'mpriceOverrides',
   'mcostOverrides',
+  'stockOverrides',
   'restockOverrides',
   'restockShortNames',
   'codeSuffixOverrides',
