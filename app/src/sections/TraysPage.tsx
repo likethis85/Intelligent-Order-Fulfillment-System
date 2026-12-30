@@ -5836,7 +5836,8 @@ export default function TraysPage({
       if (e.ctrlKey) {
         if (!isInsideTable(e.target)) return;
         e.preventDefault();
-        const delta = -e.deltaY * 0.005;
+        // 滚动/捏合缩小幅度调小：鼠标滚轮一格（deltaY≈100）约 10%，不再一格跳 50%
+        const delta = -e.deltaY * 0.001;
         const next = Math.max(0.25, Math.min(2.0, Math.round((zoomRef.current + delta) * 100) / 100));
         setTableZoom(next);
         setUserHasZoomed(true);
