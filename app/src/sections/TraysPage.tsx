@@ -1993,8 +1993,8 @@ async function exportSkuExcel(
   } = {},
 ) {
   const XLSX = await loadXlsx();
-  // 列与货盘界面字段一一对应；所有可手动覆盖的字段（售价/翻单/面料/成本/尺码/颜色）都走与界面同口径的 override
-  const header = ['货盘', '版块', '坑位', '款号', '名称', '小名', '颜色', '尺码', '售价', '售价注脚', '马总价', '马总成本', '马总倍率', '现货', '在途', '库存情况（主仓）', '翻单周期', '面料情况', '成本', '倍率', '成本注脚', '计划放量', '已下单放量', '货值', '直播当天销量', '累计销量'];
+  // 列与货盘界面字段一一对应；所有可手动覆盖的字段（售价/翻单/面料/尺码/颜色）都走与界面同口径的 override
+  const header = ['货盘', '版块', '坑位', '款号', '名称', '小名', '颜色', '尺码', '售价', '售价注脚', '马总价', '现货', '在途', '库存情况（主仓）', '翻单周期', '面料情况', '计划放量', '已下单放量', '货值', '直播当天销量', '累计销量'];
   const rows: (string | number)[][] = [header];
   const sales = opts.salesByPid || { daily: {}, cumulative: {} };
   const sampleColorsOf = (pid: string, p: Product) => opts.sampleColorsByPid?.[p.id] || opts.sampleColorsByPid?.[pid] || [];
@@ -2015,12 +2015,6 @@ async function exportSkuExcel(
         const priceOut = priceNum > 0 ? priceNum : (p.price ?? '');
         const mpriceNum = effectiveMprice(nonEmptyOverride(t.mpriceOverrides?.[pid]), p);
         const mpriceOut = mpriceNum > 0 ? mpriceNum : '';
-        const mcostRaw = t.mcostOverrides?.[pid] !== undefined ? t.mcostOverrides[pid] : '';
-        const mcostText = roundCost(mcostRaw);
-        const mcostRatio = Number.isFinite(Number(mcostRaw)) && Number(mcostRaw) > 0 && mpriceNum > 0 ? ratioOf(mpriceNum, mcostRaw) : '';
-        const costRaw = t.costOverrides?.[pid] !== undefined ? t.costOverrides[pid] : (p.bomCost ?? '');
-        const costText = roundCost(costRaw);
-        const ratio = priceNum > 0 ? ratioOf(priceNum, costRaw) : '';
         const restockText = l.pids.length === 1
           ? restockCellText([p], t, l.restockShortNames)
           : (t.restockOverrides?.[pid] !== undefined ? t.restockOverrides[pid] : (p.restock ?? ''));
@@ -2038,10 +2032,9 @@ async function exportSkuExcel(
           t.name, s.label, `坑位${li + 1}`, pid.toUpperCase(), p.name,
           p.sub && p.sub !== '本' && p.sub.length > 1 ? p.sub : '',
           colorText, sizeText,
-          priceOut, t.priceSuffixOverrides?.[pid] ?? '', mpriceOut, mcostText, mcostRatio,
+          priceOut, t.priceSuffixOverrides?.[pid] ?? '', mpriceOut,
           p.stockMain, p.inTransit, stockText,
           restockText, fabricText,
-          costText, ratio, t.costSuffixOverrides?.[pid] ?? '',
           p.plannedQty, p.orderedQty, unitPrice * totalQty(p),
           (sales.daily || {})[p.id] ?? (sales.daily || {})[pid] ?? 0,
           (sales.cumulative || {})[p.id] ?? (sales.cumulative || {})[pid] ?? 0,
@@ -2050,7 +2043,7 @@ async function exportSkuExcel(
     ),
   );
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 7 }, { wch: 8 }, { wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 9 }, { wch: 7 }, { wch: 7 }, { wch: 22 }, { wch: 22 }, { wch: 28 }, { wch: 8 }, { wch: 7 }, { wch: 10 }, { wch: 9 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }];
+  ws['!cols'] = [16, 8, 7, 8, 26, 16, 14, 10, 8, 10, 8, 7, 7, 22, 22, 28, 9, 11, 11, 11, 11].map(wch => ({ wch }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '款号明细');
   XLSX.writeFile(wb, `${t.name}-${t.date}-款号明细.xlsx`);
@@ -2064,7 +2057,7 @@ async function exportSkuExcel(
 //   售价行数据：绿底 #92D04F 红字加粗；款号行数据：蓝底 #04B0F1 加粗
 //   全部单元格细边框
 //   主图行高 230 / 图片 180x224（对齐 HTML 货盘 h-56 w-[180px]）
-//   主推版块字段：主图 / 商品名称 / 款号 / 尺码 / 售价 / 成本倍率 / 库存 / 翻单周期 / 面料 / 单耗 / 货值 / [已播完+ 当天销量 / 累计销量]
+//   主推版块字段：主图 / 商品名称 / 款号 / 尺码 / 售价 / 库存 / 翻单周期 / 面料 / 单耗 / 货值 / [已播完+ 当天销量 / 累计销量]
 //   搭配版块字段：主图 / 商品名称 / 款号 / 尺码 / 售价 / 库存 / 货值
 //   坑位超过 8 个：跟页面一样按 8 个一块（band）继续往下排，续块标题写「版块名（续）」，不能只导第一块
 import type ExcelJS from 'exceljs';
@@ -2220,21 +2213,6 @@ async function fetchImgOnce(url: string): Promise<{ buffer: ArrayBuffer; ext: 'j
       return { buffer: outBuffer, ext: outExt, w, h };
     } finally { URL.revokeObjectURL(blobUrl); }
   } catch { return null; }
-}
-
-// 成本/倍率 文本：手动 override > BI bomCost；倍率 = 售价 / 成本，跟 UI 显示口径一致
-function costRatioText(pid: string, t: Tray, byId: TrayById, short?: string): string {
-  const prefix = short ? `${short} ` : '';
-  const p = byId(pid);
-  const raw = t.costOverrides?.[pid] !== undefined ? t.costOverrides![pid] : (p.bomCost ?? '');
-  const cost = roundCost(raw);
-  const price = effectivePrice(t.priceOverrides?.[pid], p);
-  const ratio = ratioOf(price, raw);
-  if (!cost && !ratio) return '';
-  // 注脚跟着成本/倍率一起导出（和售价注脚同口径）
-  const suffix = t.costSuffixOverrides?.[pid];
-  const body = `${cost || '—'}/${ratio || '—'}`;
-  return `${prefix}${suffix ? `${body} ${suffix}` : body}`;
 }
 
 // 可售量 override 的存储键：款号（小写）+ 颜色
@@ -2476,11 +2454,6 @@ async function exportTrayLayoutExcel(
       }).filter(Boolean).join('\n');
     } },
     { label: '售价', height: 45, dataStyle: 'priceGreen', get: (l) => priceCellText(l) },
-    { label: '成本/倍率', height: 40, get: (l) => {
-      const ps = l.pids.map(byId);
-      const shortNames = ps.length > 1 ? computeRestockShortNames(ps, l.restockShortNames || t.restockShortNames) : new Map<string, string>();
-      return l.pids.map((p) => costRatioText(p, t, byId, shortNames.get(p))).filter(Boolean).join('\n');
-    } },
     { label: '库存情况(主仓)', labelBlue: true, height: 70, get: (l) => {
       const ps = l.pids.map(byId);
       const shortNames = ps.length > 1 ? computeRestockShortNames(ps, l.restockShortNames || t.restockShortNames) : new Map<string, string>();
@@ -2529,7 +2502,7 @@ async function exportTrayLayoutExcel(
       { label: '累计销量', height: 35, get: (l) => { const total = l.pids.reduce((s, p) => s + ((salesByPid.cumulative || {})[p] || 0), 0); return total > 0 ? `${total} 件` : ''; } },
     );
   }
-  // 搭配版块跟主推一样导出全部字段：界面上搭配版块同样显示 成本/倍率、翻单周期、面料情况，
+  // 搭配版块跟主推一样导出全部字段：界面上搭配版块同样显示 翻单周期、面料情况，
   // 之前只导 6 行（主图/商品名称/款号/尺码/售价/库存），导出文件比界面少三行数据。
   // 标签统一改成红字（搭配款在界面里就是红标签）。
   const subRows: FieldRow[] = mainRows.map((f) => ({ ...f, labelRed: true }));
@@ -4227,7 +4200,7 @@ const FIELDS: FieldRow[] = [
   },
   {
     label: '成本/倍率',
-    show: () => true,
+    show: () => false, // 所有货盘及打印视图均隐藏，保留已有成本数据
     aggregate: true, // 多款号时合并展示（每款独立可编辑）
     // 成本：BOM bom商品成本（BI ETL）；倍率 = 售价 / 成本，显示 1 位小数
     // 整行（cost + "/" + ratio）都可点击编辑，跟售价行 UX 一致

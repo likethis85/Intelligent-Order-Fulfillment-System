@@ -15,7 +15,7 @@ test('exportSkuExcel 导出与界面一致的全部字段', () => {
   assert.ok(start > 0, 'exportSkuExcel 存在');
   const end = src.indexOf('// ── 导出和货盘布局一模一样的 Excel', start);
   const fn = src.slice(start, end);
-  for (const col of ['尺码', '售价注脚', '马总价', '马总成本', '马总倍率', '库存情况（主仓）', '翻单周期', '面料情况', '成本', '倍率', '成本注脚', '直播当天销量', '累计销量']) {
+  for (const col of ['尺码', '售价注脚', '马总价', '库存情况（主仓）', '翻单周期', '面料情况', '直播当天销量', '累计销量']) {
     assert.ok(fn.includes(`'${col}'`), `表头包含 ${col}`);
   }
 });
@@ -28,13 +28,11 @@ test('exportSkuExcel 的字段走与界面同口径的 override', () => {
   assert.ok(fn.includes('restockCellText([p], t, l.restockShortNames)'));
   assert.ok(fn.includes('t.restockOverrides?.[pid]'));
   assert.ok(!fn.includes('p.restock ?? \'\', p.plannedQty'));
-  // 售价/马总价/成本 override
+  // 售价/马总价 override
   assert.ok(fn.includes('effectivePrice(nonEmptyOverride(t.priceOverrides?.[pid]), p)'));
   assert.ok(fn.includes('effectiveMprice(nonEmptyOverride(t.mpriceOverrides?.[pid]), p)'));
   assert.ok(fn.includes('t.priceSuffixOverrides?.[pid]'));
-  assert.ok(fn.includes('t.mcostOverrides?.[pid]'));
-  assert.ok(fn.includes('t.costOverrides?.[pid]'));
-  assert.ok(fn.includes('t.costSuffixOverrides?.[pid]'));
+  assert.doesNotMatch(fn, /马总成本|成本|倍率|mcostOverrides|costOverrides|costSuffixOverrides|bomCost/);
   // 面料/库存/尺码/颜色 override
   assert.ok(fn.includes('fabricCellText('));
   assert.ok(fn.includes('stockCellText(p, undefined, lookVisibleColors, t.sellableOverrides, t.stockOverrides?.[pid])'));

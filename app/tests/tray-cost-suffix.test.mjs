@@ -24,9 +24,9 @@ test('协同合并：前后端 KEYED_FIELDS 都认成本注脚', () => {
   assert.ok(traySync.includes("put('成本注脚',"), '修改记录要能看出来改的是成本注脚');
 });
 
-test('界面：单款和多款号都能设成本注脚', () => {
+test('保留单款和多款的成本注脚编辑逻辑', () => {
   assert.ok(page.includes('function CostSuffixEditor('), '要有独立的成本注脚编辑组件');
-  // 导出用的行定义也叫「成本/倍率」，取最后一个（FIELDS 里的界面渲染定义）
+  // 定位 FIELDS 中的界面渲染定义
   const fieldStart = page.lastIndexOf("label: '成本/倍率'");
   const field = page.slice(fieldStart, fieldStart + 9000);
   assert.ok(field.includes('CostSuffixEditor'), '成本/倍率 行要渲染注脚入口');
@@ -53,9 +53,10 @@ test('行上下文：aggregate 分支也要透传保存函数（否则只能显�
   assert.ok(aggCtx.includes('onSaveCostSuffix: saveCostSuffix,'), '多款号上下文要带保存函数');
 });
 
-test('导出：成本/倍率文本带上注脚', () => {
-  const start = page.indexOf('function costRatioText(');
-  const fn = page.slice(start, start + 700);
-  assert.ok(fn.includes('t.costSuffixOverrides?.[pid]'), '截图里的注脚要能进 Excel');
-  assert.ok(fn.includes('`${body} ${suffix}`'), '注脚跟在「成本/倍率」后面，和售价注脚一样用空格分隔');
+test('所有模板隐藏成本行，布局导出不包含成本和注脚', () => {
+  assert.match(page, /label: '成本\/倍率',\s*show: \(\) => false/);
+  const start = page.indexOf('async function exportSkuExcel(');
+  const end = page.indexOf('const FIELDS', start);
+  assert.ok(start > 0 && end > start);
+  assert.doesNotMatch(page.slice(start, end), /label: '成本\/倍率'|costRatioText|t\.costSuffixOverrides/);
 });
